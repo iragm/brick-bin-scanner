@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bin tag camera test</title>
+<meta name="claude:search" content="A camera test tool for reading printed AprilTag labels on storage bins while walking past. A person plays a recorded walk-by video, runs a simulated shelf with walking speed, shutter and distance sliders, or scans live, and sees boxes over each tag plus a count of which bins were read or missed. White page with a large video view and blue controls. Also called a fiducial marker tester or AR bin scanner.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Semi+Condensed:wght@600;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#111314);--ink:light-dark(#14181b,#f1f3f4);--soft:light-dark(#566067,#a9b2b8);--line:light-dark(#cfd5d9,#3a4146);--blue:light-dark(#0a53c9,#7db0ff);--on:light-dark(#fff,#0b1522);--pick:light-dark(#0b7a3b,#4ade80);--miss:light-dark(#c02626,#ff8a80)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:"Barlow Semi Condensed",Barlow,sans-serif;line-height:1.1;margin:0}
+.in{max-width:1080px;margin:auto;padding:0 16px}
+button,select,.file{font:600 16px Barlow,system-ui,sans-serif;min-height:44px;border:1.5px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);padding:8px 14px;cursor:pointer}
+button[aria-pressed=true],.file.on{background:var(--blue);border-color:var(--blue);color:var(--on)}
+:focus-visible,.file:focus-within{outline:3px solid var(--blue);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+<style>
+header.in{padding-top:18px;padding-bottom:14px}h1{font-size:32px}header p{margin:4px 0 0;color:var(--soft)}
+.row{display:flex;flex-wrap:wrap;gap:8px;padding-bottom:12px}.file{display:inline-flex;align-items:center}.file input{position:absolute;opacity:0;width:1px;height:1px}
+#stage{background:#0c0e0f;display:grid;place-items:center;min-height:220px}
+#view{display:block;max-width:100%;max-height:62vh}
+#hud{background:#0c0e0f;color:#e8ecee;font-size:15px;min-height:40px;padding:8px 0;font-variant-numeric:tabular-nums}
+#msg{margin:12px 0 0;color:var(--miss);font-weight:600}
+</style>
+<header class="in"><h1>Bin tag camera test</h1><p>Walk past tagged bins and see which ones the camera reads.</p></header>
+<div class="in row"><button id="bLive" aria-pressed="false">Live camera</button><label class="file" id="lFile">Analyse a walk video<input type="file" id="fVid" accept="video/*"></label><button id="bSim" aria-pressed="false">Simulated shelf</button><button id="bStop">Pause</button></div>
+<div id="stage"><canvas id="view" width="1920" height="1080" aria-label="Camera view with a box around each tag that was read"></canvas></div>
+<div id="hud"><div class="in" id="hudt">Loading the tag reader</div></div>
+<p id="msg" class="in" role="alert" hidden></p>
+<style>
+#res{padding-top:24px}#res h2{font-size:40px}#res>p{margin:6px 0 14px;color:var(--soft);max-width:65ch}
+#chips{display:grid;grid-template-columns:repeat(auto-fill,minmax(58px,1fr));gap:6px}
+#chips button{padding:4px;min-height:52px;line-height:1.15;font-size:18px;border-color:var(--line)}
+#chips small{display:block;font-size:13px;font-weight:500}
+#chips .seen{background:var(--blue);border-color:var(--blue);color:var(--on)}
+#chips .want{border:3px solid var(--pick)}#chips .want.seen{background:var(--pick);color:var(--on)}
+dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:16px;margin:22px 0 0;border-top:1.5px solid var(--line);padding-top:16px}
+dt{color:var(--soft)}dd{margin:0;font:700 28px/1.2 "Barlow Semi Condensed",Barlow,sans-serif;font-variant-numeric:tabular-nums}
+</style>
+<section id="res" class="in"><h2 id="score">0 of 27 bins read</h2><p>The small number counts reads. A bin counts once it has been read twice. Tap a bin to mark it as one to pick.</p>
+<div id="chips"></div>
+<dl><div><dt>Checks per second</dt><dd id="sFps">0</dd></div><div><dt>Time per check</dt><dd id="sMs">0 ms</dd></div><div><dt>Narrowest tag read</dt><dd id="sPx">none</dd></div><div><dt>Farthest read (est.)</dt><dd id="sFar">none</dd></div></dl>
+<div class="row" style="padding-top:16px"><button id="bReset">Start a new walk</button></div></section>
+<style>
+#set{padding-top:16px;padding-bottom:32px}#set h2,#run h2{font-size:26px;margin-bottom:12px}
+.g{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px 24px}
+.g label{display:block;font-weight:600}.g select,.g input{width:100%;margin-top:4px}.g input[type=range]{height:44px;accent-color:var(--blue)}
+.g input[type=number]{font:16px Barlow,sans-serif;min-height:44px;border:1.5px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);padding:8px}
+.g output{float:right;font-weight:500;color:var(--soft)}.g+.g{margin-top:16px}.note{color:var(--soft);max-width:68ch}
+#run{border-top:1.5px solid var(--line);padding-top:24px;padding-bottom:40px}pre{background:light-dark(#eef1f3,#1d2225);padding:12px;border-radius:6px;overflow-x:auto;font-size:14px}
+footer{border-top:1.5px solid var(--line);padding-block:16px;color:var(--soft);font-size:14px}
+</style>
+<section id="set" class="in"><h2>Settings</h2>
+<div class="g" id="gSim"><label>Walking speed <output id="oV"></output><input type="range" id="rV" min="0.1" max="2" step="0.1" value="0.8"></label><label>Shutter <output id="oE"></output><input type="range" id="rE" min="0" max="5" step="1" value="2"></label><label>Distance to bins <output id="oD"></output><input type="range" id="rD" min="1" max="5" step="0.1" value="1.3"></label></div>
+<p class="note" id="nSim">The simulated shelf is drawn by this page. It has perfect focus and no noise, so real results will be worse.</p>
+<div class="g" id="gCam" hidden><label>Capture<select id="sRes"><option value="1920,1080,30">1080p, 30 fps</option><option value="1920,1080,60">1080p, 60 fps (forces a faster shutter)</option><option value="1280,720,60">720p, 60 fps</option><option value="3840,2160,30">4K, 30 fps (more range, slower)</option></select></label><label>Camera<select id="sCam"><option value="">Rear camera</option></select></label><label id="lSh" hidden>Shutter<select id="sSh"></select></label><label id="lIso" hidden>ISO <output id="oIso"></output><input type="range" id="rIso"></label><label id="lTor" hidden>Light<select id="sTor"><option value="0">Off</option><option value="1">On</option></select></label></div>
+<p class="note" id="nCam" hidden></p>
+<div class="g"><label>Reader<select id="sDec"><option value="1">Full detail (longest range)</option><option value="1.5">Balanced</option><option value="2">Fast (shorter range)</option></select></label><label>Black square size, mm<input type="number" id="nTag" min="10" max="300" value="50"></label><label>Highest tag number<input type="number" id="nMax" min="0" max="586" value="26"></label></div>
+<p class="note">Distances assume a 67° wide camera. To correct that, hold one tag in view exactly 1 m from the camera, then press the button.</p>
+<button id="bCal">Set distance from a tag at 1 m</button></section>
+<section id="run" class="in" hidden><h2>Scan live on an Android phone</h2><p class="note">This hosted page can't open a camera. Serve index.html from any HTTPS site, or over USB with debugging turned on:</p>
+<pre id="cmd">python3 -m http.server 8000
+adb reverse tcp:8000 tcp:8000</pre><button id="bCopy">Copy commands</button><p class="note">Then open http://localhost:8000/ in Chrome on the phone.</p></section>
+<footer><div class="in">Tag reading by AprilTag (University of Michigan, BSD 2-Clause) and apriltag-js-standalone (CONIX Research Center, BSD 3-Clause). Video stays on this device.</div></footer>
+<script type="text/plain" id="lib">/*LIB*/</script>
+<script type="text/plain" id="wasm">/*WASM*/</script>
+<script type="text/plain" id="wk">
+let M,opt,buf,run,cv,cx,dec=0;
+onmessage=async e=>{const d=e.data;
+ try{
+  if(d.wasm){M=await AprilTagWasm({wasmBinary:d.wasm});M.cwrap('atagjs_init','number',[])();
+   opt=M.cwrap('atagjs_set_detector_options','number',Array(7).fill('number'));buf=M.cwrap('atagjs_set_img_buffer','number',['number','number','number']);run=M.cwrap('atagjs_detect','number',[]);postMessage({ready:1});return}
+  const b=d.bmp,w=b.width,h=b.height,t=performance.now();
+  if(dec!==d.dec){dec=d.dec;opt(dec,0,1,1,0,0,0)}
+  if(!cv||cv.width!==w||cv.height!==h){cv=new OffscreenCanvas(w,h);cx=cv.getContext('2d',{willReadFrequently:true})}
+  cx.drawImage(b,0,0);const s=new Uint32Array(cx.getImageData(0,0,w,h).data.buffer),p=buf(w,h,w),o=M.HEAPU8;
+  for(let i=0,n=w*h;i<n;i++){const v=s[i];o[p+i]=((v&255)*77+(v>>8&255)*150+(v>>16&255)*29)>>8}
+  const r=run(),n=M.getValue(r,'i32');let tags=[];
+  if(n){const a=M.getValue(r+4,'i32');let q='';for(let i=0;i<n;i++)q+=String.fromCharCode(M.HEAPU8[a+i]);tags=JSON.parse(q.replace(/\0/g,''))}
+  postMessage({tags:Array.isArray(tags)?tags:[],bmp:b,ms:performance.now()-t},[b]);
+ }catch(x){postMessage({err:String(x)})}
+};
+</script>
+<script>
+{
+const $=i=>document.getElementById(i),BITS=/*BITS*/,SH=[30,60,125,250,500,1000],KEY='bintagtest1';
+const ids=['rV','rE','rD','sRes','sDec','nTag','nMax'];let want=new Set([4,11,19]),fr=1/(2*Math.tan(67*Math.PI/360));
+try{const s=JSON.parse(localStorage.getItem(KEY)||'null');if(s){ids.forEach(i=>{if(s[i]!=null)$(i).value=s[i]});want=new Set(s.want);fr=s.fr||fr}}catch(e){}
+const save=()=>{try{const s={want:[...want],fr};ids.forEach(i=>s[i]=$(i).value);localStorage.setItem(KEY,JSON.stringify(s))}catch(e){}};
+const say=t=>{$('msg').hidden=!t;$('msg').textContent=t||''};
+const pp=document.permissionsPolicy||document.featurePolicy;
+const live=!!(window.isSecureContext&&navigator.mediaDevices?.getUserMedia&&(!pp||!pp.allowsFeature||pp.allowsFeature('camera')));
+$('bLive').hidden=!live;$('run').hidden=live;
+
+// walk record
+let seen={},times=[],minPx=1/0,far=0,last=[],max=26;
+const rng=()=>max=Math.max(0,Math.min(586,Math.round(+$('nMax').value)||0));
+const chips=()=>{rng();$('chips').innerHTML=Array.from({length:max+1},(_,i)=>`<button data-i="${i}"></button>`).join('');paint()};
+function paint(){let n=0;for(const b of $('chips').children){const i=+b.dataset.i,k=seen[i]||0,w=want.has(i);if(k>1)n++;
+  const c=(k>1?'seen ':'')+(w?'want':'');if(b.className!==c)b.className=c;
+  const t=k+'|'+w;if(b.dataset.t!==t){b.dataset.t=t;b.innerHTML=`${i}<small>${k>1||!w?k:'pick'}</small>`;b.setAttribute('aria-pressed',w);b.setAttribute('aria-label',`Bin ${i}, read ${k} times${w?', to pick':''}`)}}
+ $('score').textContent=`${n} of ${max+1} bins read`;
+ $('sPx').textContent=minPx<1/0?Math.round(minPx)+' px':'none';$('sFar').textContent=far?far.toFixed(1)+' m':'none'}
+const reset=()=>{seen={};times=[];minPx=1/0;far=0;paint()};
+$('chips').onclick=e=>{const b=e.target.closest('button');if(!b)return;const i=+b.dataset.i;want.has(i)?want.delete(i):want.add(i);save();paint()};
+
+// reader
+const raw=atob($('wasm').textContent),bytes=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
+const worker=new Worker(URL.createObjectURL(new Blob([$('lib').textContent+'\n'+$('wk').textContent],{type:'text/javascript'})));
+let done=null;const ask=(m,t)=>new Promise(r=>{done=r;worker.postMessage(m,t)});
+worker.onmessage=e=>{const r=done;done=null;r&&r(e.data)};worker.onerror=e=>{say('The tag reader failed to start: '+(e.message||'unknown error'));const r=done;done=null;r&&r({err:'worker'})};
+
+// simulated shelf: 3 rows of 9 bins, walked past at a set speed
+const F=1450,sim=document.createElement('canvas');sim.width=1920;sim.height=1080;const sx=sim.getContext('2d',{alpha:false});
+const COL=['#b93a32','#2f6f9f','#d8dde0','#4b5960','#c9a227'];let strip=null,pos=0,dir=1,prev=0;
+const art=BITS.map(b=>{const c=document.createElement('canvas');c.width=c.height=160;const x=c.getContext('2d');for(let i=0;i<64;i++){x.fillStyle=b[i]=='1'?'#ececec':'#161616';x.fillRect(i%8*20,(i>>3)*20,20,20)}return c});
+function build(){const s=F/ +$('rD').value,c=document.createElement('canvas');c.width=Math.ceil(1.98*s);c.height=Math.ceil(.72*s);const x=c.getContext('2d');x.imageSmoothingQuality='high';
+ const R=(k,a,b,w,h)=>{x.fillStyle=k;x.fillRect(a*s,b*s,w*s,h*s)};R('#55504a',0,0,2,1);
+ BITS.forEach((_,i)=>{const a=(i%9)*.22,b=(i/9|0)*.24;R('#2b2724',a,b+.225,.22,.015);R(COL[(i*7)%5],a+.008,b+.02,.204,.205);R('rgba(0,0,0,.25)',a+.008,b+.02,.204,.03);R('#ececec',a+.07,b+.07,.08,.105);x.drawImage(art[i],(a+.085)*s,(b+.08)*s,.05*s,.05*s);
+  x.fillStyle='#161616';x.font=`600 ${.026*s}px Barlow,sans-serif`;x.textAlign='center';x.fillText(i,(a+.11)*s,(b+.166)*s)});strip=c}
+function simStep(){const now=performance.now(),dt=Math.min(.25,(now-(prev||now))/1000);prev=now;const s=F/ +$('rD').value,v=+$('rV').value;pos+=dir*v*dt;if(pos>2.1)dir=-1;if(pos<-.1)dir=1;
+ const sm=v*s/SH[+$('rE').value],n=Math.min(32,Math.max(1,Math.ceil(sm)+1)),x0=960-pos*s,y0=(1080-strip.height)/2;
+ for(let k=0;k<n;k++){sx.globalAlpha=1/(k+1);sx.fillStyle='#55504a';sx.fillRect(0,0,1920,1080);sx.drawImage(strip,x0-(n>1?k/(n-1):0)*sm,y0)}sx.globalAlpha=1}
+
+// loop
+const vid=document.createElement('video');vid.muted=true;vid.playsInline=true;
+let mode='',on=false,busy=false,token=0,stream=null;const view=$('view'),vx=view.getContext('2d');
+const fresh=()=>new Promise(r=>{if(mode=='sim'||!vid.requestVideoFrameCallback)return requestAnimationFrame(r);const t=setTimeout(r,400);vid.requestVideoFrameCallback(()=>{clearTimeout(t);r()})});
+const size=c=>{let a=0;for(let i=0;i<4;i++){const p=c[i],q=c[(i+1)%4];a+=p.x*q.y-q.x*p.y}return Math.sqrt(Math.abs(a/2))};
+async function loop(){if(busy)return;busy=true;
+ while(on){await fresh();if(!on)break;const tk=token;if(mode=='sim')simStep();else if(vid.readyState<2||!vid.videoWidth)continue;
+  let b;try{b=await createImageBitmap(mode=='sim'?sim:vid)}catch(e){continue}
+  const r=await ask({bmp:b,dec:+$('sDec').value},[b]);if(r.err){say('The tag reader stopped: '+r.err);on=false;break}
+  if(tk!==token){r.bmp.close();continue}show(r)}
+ busy=false;btn()}
+function show({tags,bmp,ms}){const w=bmp.width,h=bmp.height;if(view.width!==w||view.height!==h){view.width=w;view.height=h}vx.drawImage(bmp,0,0);bmp.close();
+ const f=fr*Math.max(w,h),mm=+$('nTag').value||50,u=Math.max(w/Math.max(view.clientWidth,1),1);last=[];vx.lineJoin='round';vx.textBaseline='middle';
+ const ord=tags.filter(t=>t.id<=max&&t.corners).sort((a,b)=>want.has(a.id)-want.has(b.id));
+ for(const t of ord){const px=size(t.corners),m=mm/1000*f/px,pk=want.has(t.id);last.push({px,longest:Math.max(w,h)});seen[t.id]=(seen[t.id]||0)+1;if(seen[t.id]>1){minPx=Math.min(minPx,px);far=Math.max(far,m)}
+  vx.beginPath();t.corners.forEach((p,i)=>i?vx.lineTo(p.x,p.y):vx.moveTo(p.x,p.y));vx.closePath();vx.lineWidth=(pk?8:5)*u;vx.strokeStyle='#0c0e0f';vx.stroke();vx.lineWidth=(pk?5:2.5)*u;vx.strokeStyle=pk?'#35e07a':'#fff';vx.stroke();
+  if(pk){const s=`Pick ${t.id}`,fs=17*u;vx.font=`700 ${fs}px Barlow,sans-serif`;const tw=vx.measureText(s).width+12*u,x=Math.max(0,Math.min(w-tw,t.center.x-tw/2)),y=Math.max(0,t.center.y-px*.75-fs*1.6);vx.fillStyle='#35e07a';vx.fillRect(x,y,tw,fs*1.5);vx.fillStyle='#06170c';vx.fillText(s,x+6*u,y+fs*.8)}}
+ const now=performance.now();times.push(now);while(now-times[0]>2000)times.shift();const fps=times.length>1?(times.length-1)*1000/(now-times[0]):0;
+ $('sFps').textContent=fps.toFixed(0);$('sMs').textContent=ms.toFixed(0)+' ms';let x='';if(mode=='live'){const s=stream.getVideoTracks()[0].getSettings();if(s.exposureTime)x=`, shutter 1/${Math.round(1e4/s.exposureTime)} s`}
+ $('hudt').textContent=`${w} × ${h}${x}, ${ord.length} ${ord.length==1?'tag':'tags'} in view`;paint()}
+function btn(){$('bLive').setAttribute('aria-pressed',mode=='live');$('bSim').setAttribute('aria-pressed',mode=='sim');$('lFile').classList.toggle('on',mode=='file');$('bStop').textContent=on?'Pause':'Resume';$('gSim').hidden=$('nSim').hidden=mode!='sim';$('gCam').hidden=mode!='live'}
+function use(m){token++;mode=m;on=true;prev=0;reset();say('');btn();loop()}
+const drop=()=>{stream?.getTracks().forEach(t=>t.stop());stream=null;vid.pause();vid.srcObject=null};
+const startSim=()=>{drop();build();pos=.2;dir=1;use('sim')};
+$('bSim').onclick=startSim;$('bReset').onclick=()=>{reset();if(mode=='file'){vid.currentTime=0;vid.play();on=true;btn();loop()}};
+$('bStop').onclick=()=>{if(on){on=false;if(mode=='file')vid.pause()}else{on=true;prev=0;if(mode=='file')vid.play();loop()}btn()};
+let url;$('fVid').onchange=e=>{const f=e.target.files[0];if(!f)return;drop();URL.revokeObjectURL(url);url=URL.createObjectURL(f);vid.src=url;vid.play().then(()=>use('file')).catch(()=>say("This browser can't play that video. Record it as H.264 (not HEVC) and try again."));e.target.value=''};
+vid.onended=()=>{if(mode=='file'){on=false;btn()}};
+const label=()=>{$('oV').value=(+$('rV').value).toFixed(1)+' m/s';$('oE').value=`1/${SH[+$('rE').value]} s`;$('oD').value=(+$('rD').value).toFixed(1)+' m'};
+['rV','rE','rD'].forEach(i=>$(i).oninput=()=>{label();save();if(mode=='sim'){if(i=='rD')build();token++;reset()}});
+$('sDec').onchange=()=>{save();reset()};$('nTag').onchange=()=>{save();reset()};$('nMax').onchange=()=>{save();chips()};
+$('bCal').onclick=()=>{const t=last.reduce((a,b)=>b.px>(a?.px||0)?b:a,null);if(!t)return say('No tag in view. Hold one 1 m from the camera and try again.');fr=t.px/(+$('nTag').value/1000)/t.longest;save();say('');reset()};
+$('bCopy').onclick=async()=>{try{await navigator.clipboard.writeText($('cmd').textContent);$('bCopy').textContent='Copied'}catch(e){$('bCopy').textContent='Select the text to copy it'}};
+
+// live camera
+async function startLive(){drop();on=false;const [w,h,f]=$('sRes').value.split(',').map(Number),c=$('sCam').value;
+ const v={width:{ideal:w},height:{ideal:h},frameRate:{ideal:f}};if(c)v.deviceId={exact:c};else v.facingMode={ideal:'environment'};
+ try{stream=await navigator.mediaDevices.getUserMedia({video:v})}catch(e){btn();return say(e.name=='NotAllowedError'?'Camera access was refused. Allow it in the browser’s site settings, then try again.':'The camera could not start: '+e.message)}
+ vid.removeAttribute('src');vid.srcObject=stream;await vid.play();use('live');try{navigator.wakeLock?.request('screen').catch(()=>{})}catch(e){}
+ const tr=stream.getVideoTracks()[0],cap=tr.getCapabilities?.()||{},set=a=>tr.applyConstraints({advanced:[a]}).catch(e=>say('The phone refused that setting: '+e.message));
+ const dv=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind=='videoinput');$('sCam').replaceChildren(new Option('Rear camera',''),...dv.map((d,i)=>new Option(d.label||'Camera '+(i+1),d.deviceId)));$('sCam').value=c;
+ const man=cap.exposureTime&&cap.exposureMode?.includes('manual');$('lSh').hidden=!man;$('lIso').hidden=!(man&&cap.iso);$('lTor').hidden=!cap.torch;$('nCam').hidden=false;
+ $('nCam').textContent=man?'This camera lets the page set the shutter. Try 1/250 s, then raise ISO if the picture is dark.':"This camera doesn't let the page set the shutter. Use 60 fps and more light instead.";
+ if(man){$('sSh').replaceChildren(new Option('Automatic','0'),...SH.filter(s=>1e4/s>=cap.exposureTime.min&&1e4/s<=cap.exposureTime.max).map(s=>new Option(`1/${s} s`,s)));
+  const ap=()=>{const s=+$('sSh').value;if(!s)return set({exposureMode:'continuous'});const a={exposureMode:'manual',exposureTime:1e4/s};if(cap.iso)a.iso=+$('rIso').value;return set(a)};
+  if(cap.iso){const r=$('rIso');r.min=cap.iso.min;r.max=cap.iso.max;r.step=cap.iso.step||1;r.value=Math.min(800,cap.iso.max);$('oIso').value=r.value;r.oninput=()=>$('oIso').value=r.value;r.onchange=ap}
+  $('sSh').onchange=()=>{reset();ap()}}
+ $('sTor').value='0';$('sTor').onchange=()=>set({torch:$('sTor').value=='1'})}
+$('bLive').onclick=startLive;$('sCam').onchange=startLive;$('sRes').onchange=()=>{save();if(mode=='live')startLive()};
+
+label();chips();
+ask({wasm:bytes.buffer},[bytes.buffer]).then(r=>{if(r.err)return say('The tag reader failed to load: '+r.err);(document.fonts?.ready||Promise.resolve()).then(startSim)});
+}
+</script></body></html>
