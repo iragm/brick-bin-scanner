@@ -1,0 +1,70 @@
+// node test/core.test.js
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const C = require('../src/core.js');
+(async () => {
+  // dimension order never matters
+  const idx = [C.indexPart('3622', 'Brick 1 x 3'), C.indexPart('3010', 'Brick 1 x 4'),
+    C.indexPart('49311', 'Brick 1 x 4 x 3'), C.indexPart('3754', 'Brick 1 x 6 x 5'), C.indexPart('3001', 'Brick 2 x 4'),
+    C.indexPart('3062b', 'Brick, Round 1 x 1 Open Stud'), C.indexPart('33909', 'Tile, Modified 2 x 2 x 2/3')];
+  const ids = q => C.search(idx, q).map(e => e.id);
+  assert.deepStrictEqual(ids('1x4x3'), ['49311']);
+  assert.deepStrictEqual(ids('1x3x4'), ['49311']);
+  assert.deepStrictEqual(ids('3 x 4 x 1 brick'), ['49311']);
+  assert.ok(ids('4x1').includes('3010') && ids('4x1').includes('49311'));
+  assert.deepStrictEqual(ids('2/3x2x2'), ['33909']);
+  assert.deepStrictEqual(ids('round 1x1'), ['3062b']);
+  assert.deepStrictEqual(ids('3001'), ['3001']);
+  assert.deepStrictEqual(ids('brick 4x2'), ['3001']);
+
+  // wanted list XML
+  const xml = `<INVENTORY><ITEM><ITEMTYPE>P</ITEMTYPE><ITEMID>3001</ITEMID><COLOR>5</COLOR><MINQTY>4</MINQTY></ITEM>
+  <ITEM><ITEMTYPE>P</ITEMTYPE><ITEMID>3062b</ITEMID><COLOR>12</COLOR><MINQTY>6</MINQTY><QTYFILLED>1</QTYFILLED></ITEM></INVENTORY>`;
+  const w = C.parseWanted(xml);
+  assert.deepStrictEqual(w[0], { type: 'P', id: '3001', color: 5, qty: 4, filled: 0 });
+  assert.strictEqual(w[1].filled, 1);
+  assert.deepStrictEqual(C.parseWanted(C.wantedXml(w)), w);
+
+  // catalog files
+  const tsv = 'Category ID\tCategory Name\tNumber\tName\tWeight (in Grams)\n5\tBrick\t3001\tBrick 2 x 4\t2.32\n';
+  assert.deepStrictEqual(C.parseCatalog(tsv), { kind: 'parts', rows: [['P', '3001', 'Brick 2 x 4']] });
+  const col = 'Color ID\tColor Name\tRGB\tType\n5\tRed\tC91A09\tSolid\n';
+  assert.deepStrictEqual(C.parseCatalog(col), { kind: 'colors', rows: [[5, 'Red', 'C91A09']] });
+  const cx = '<CATALOG><ITEM><COLOR>11</COLOR><COLORNAME>Black</COLORNAME><COLORRGB>212121</COLORRGB></ITEM></CATALOG>';
+  assert.deepStrictEqual(C.parseCatalog(cx).rows, [[11, 'Black', '212121']]);
+  const csv = 'part_num,name,part_cat_id\n3001,"Brick 2 x 4",11\n';
+  assert.deepStrictEqual(C.parseCatalog(csv).rows, [['P', '3001', 'Brick 2 x 4']]);
+
+  // LDraw with a submodel and inherited color
+  const ld = ['0 FILE main.ldr', '1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat', '1 15 0 0 0 1 0 0 0 1 0 0 0 1 sub.ldr',
+    '1 15 0 0 0 1 0 0 0 1 0 0 0 1 sub.ldr', '0 FILE sub.ldr', '1 16 0 0 0 1 0 0 0 1 0 0 0 1 3023.dat',
+    '1 9999 0 0 0 1 0 0 0 1 0 0 0 1 3024.dat'].join('\n');
+  const r = C.parseLdraw(ld);
+  const find = (id) => r.items.find(i => i.id === id);
+  assert.deepStrictEqual([find('3001').color, find('3001').qty], [5, 1]);
+  assert.deepStrictEqual([find('3023').color, find('3023').qty], [1, 2]);
+  assert.deepStrictEqual(r.unmapped, [9999]);
+
+  // encrypted .io made with Info-ZIP
+  const tmp = fs.mkdtempSync('/tmp/io-');
+  fs.writeFileSync(path.join(tmp, 'model.ldr'), ld);
+  require('child_process').execSync(`cd ${tmp} && zip -q -P soho0909 test.io model.ldr`);
+  const buf = fs.readFileSync(path.join(tmp, 'test.io'));
+  const io = await C.parseIo(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.length));
+  assert.strictEqual(io.items.find(i => i.id === '3023').qty, 2);
+
+  // phone link round trip
+  const big = { n: 'Pirate ship', i: w.map(x => [x.type, x.id, x.color, x.qty]) };
+  assert.deepStrictEqual(await C.unpack(await C.pack(big)), big);
+
+  // labels
+  const tags = JSON.parse(fs.readFileSync(path.join(__dirname, '../src/tags36h11.json')));
+  assert.strictEqual(tags.length, 587);
+  const p = C.labelPdf(C.parseIds('0-25'), tags, 50);
+  assert.ok(p.pdf.startsWith('%PDF') && p.pages >= 2, p.perPage);
+  assert.deepStrictEqual(C.parseIds('5, 12-14'), [5, 12, 13, 14]);
+  fs.writeFileSync('/tmp/labels50.pdf', p.pdf);
+  fs.writeFileSync('/tmp/labels40.pdf', C.labelPdf(C.parseIds('27-60'), tags, 40).pdf);
+  console.log('core ok', p.perPage, 'per page at 50 mm');
+})().catch(e => { console.error(e); process.exit(1) });
