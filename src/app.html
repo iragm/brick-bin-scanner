@@ -46,7 +46,7 @@ input[type=checkbox],input[type=radio]{width:20px;height:20px;accent-color:var(-
 #rings{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 #ov{position:absolute;inset:0;pointer-events:none}
 /* Tag cards: a 100px square mapped onto each tag with matrix3d, so they sit inside the code at its size and angle. */
-.oc{position:absolute;left:0;top:0;width:100px;height:100px;box-sizing:border-box;transform-origin:0 0;pointer-events:auto;cursor:pointer;background:rgba(14,17,22,.9);border-radius:7px;overflow:hidden;display:grid;gap:3px;padding:4px;color:var(--ink);font-weight:700;will-change:transform}
+.oc{position:absolute;left:0;top:0;width:100px;height:100px;box-sizing:border-box;transform-origin:0 0;pointer-events:auto;cursor:pointer;background:rgba(14,17,22,.9);border-radius:7px;overflow:hidden;display:grid;gap:3px;padding:4px;color:var(--ink);font-weight:700}
 .oc.g1{grid-template:1fr/1fr}.oc.g2{grid-template:1fr/1fr 1fr}.oc.g4{grid-template:1fr 1fr/1fr 1fr}
 .oc .c{position:relative;display:flex;align-items:center;justify-content:center;border-radius:5px;background:#1E242C;min-width:0;min-height:0;overflow:hidden;padding:0;color:inherit}
 .oc .c img,.oc .c>svg{max-width:84%;max-height:84%;object-fit:contain}
@@ -62,6 +62,9 @@ input[type=checkbox],input[type=radio]{width:20px;height:20px;accent-color:var(-
 .oc.done{background:rgba(35,110,52,.95);color:#fff;place-items:center}
 .oc.done svg{width:46px;height:46px;stroke-width:3}
 .oc.map{background:var(--acc);color:var(--on);place-items:center;font-size:24px}
+.oc.map .lb{line-height:1.3;padding:2px 4px}
+.oc .bnm{position:absolute;left:0;right:0;bottom:0;padding:2px 4px;font-size:10px;line-height:1.2;text-align:center;background:rgba(14,17,22,.88);color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.grip{width:28px;height:44px;flex:none;display:flex;align-items:center;justify-content:center;color:var(--faint);touch-action:none;cursor:grab;margin-left:-4px}
 .oc.map.here{background:#1E3A27;color:var(--ok);font-size:15px}
 #assignBar .big{width:64px;height:64px;border-radius:12px}
 #camMsg{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;color:var(--soft)}
@@ -105,8 +108,11 @@ body.nofull #toast{bottom:12px}
 .drop{height:56px;border-radius:12px;border:1.5px dashed #56616E;display:flex;align-items:center;justify-content:center;gap:8px;font-weight:600;cursor:pointer;position:relative}
 .drop input{position:absolute;inset:0;opacity:0;cursor:pointer;height:100%}
 .prev{display:flex;flex-wrap:wrap;gap:10px;padding:12px;align-content:flex-start}
-.prev figure{margin:0;display:flex;flex-direction:column;align-items:center;gap:4px;font-size:10px;color:var(--soft)}
+.prev figure{margin:0;display:flex;flex-direction:column;align-items:center;gap:0;font-size:10px;color:var(--soft)}
 .prev canvas{background:#F4F4F4;border-radius:3px;padding:6px;image-rendering:pixelated}
+#elsewhere{position:fixed;inset:0;z-index:60;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;font-weight:600}
+.steps{padding:12px 14px}.steps summary{cursor:pointer;min-height:32px;display:flex;align-items:center}.steps ol{margin:10px 0 0;padding-left:20px;display:flex;flex-direction:column;gap:10px;color:var(--soft)}.steps a{color:var(--acc)}.steps .btn{color:var(--ink);margin:2px 0 6px}
+code{background:var(--s2);padding:1px 5px;border-radius:4px;font-size:13px}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style></head><body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -129,6 +135,7 @@ body.nofull #toast{bottom:12px}
 <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol>
 <symbol id="i-ext" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14L21 3"/></symbol>
 <symbol id="i-sync" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 3v5h5"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 21v-5h-5"/></symbol>
+<symbol id="i-grip" viewBox="0 0 24 24"><path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" stroke-width="3.2"/></symbol>
 <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></symbol>
 <symbol id="i-brick" viewBox="0 0 28 20"><rect x="3" y="2" width="6" height="4" rx="1"/><rect x="11" y="2" width="6" height="4" rx="1"/><rect x="19" y="2" width="6" height="4" rx="1"/><rect x="1" y="6" width="26" height="12" rx="2"/></symbol>
 </svg>
@@ -156,6 +163,7 @@ body.nofull #toast{bottom:12px}
 <div id="scrim" hidden></div><div id="sheet" role="dialog" aria-modal="true" hidden></div>
 <div id="mscrim" hidden></div><div id="modal" role="alertdialog" aria-modal="true" hidden></div>
 <div id="toast" role="status" hidden></div>
+<div id="elsewhere" hidden><span>Open in another tab</span><button class="btn pri" id="elseGo">Use here</button></div>
 
 <script type="text/plain" id="lib">/*LIB*/</script>
 <script type="text/plain" id="wasm">/*WASM*/</script>

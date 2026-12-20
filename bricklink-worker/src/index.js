@@ -1,6 +1,6 @@
 // BrickLink store orders for the LEGO bin scanner, as a Cloudflare Worker.
 //
-// It speaks the scanner's server contract (README › Connect a server):
+// It speaks the scanner's server contract (README › Your own server):
 //   GET  /lists    open BrickLink orders, one list per order
 //   POST /results  what was picked; the order then leaves the list
 // and serves a setup page at / that connects a phone in one tap.
@@ -77,6 +77,7 @@ async function bl(env, method, path, query, body) {
   if (code >= 200 && code < 300) return j.data;
   const detail = [j && j.meta && j.meta.message, j && j.meta && j.meta.description].filter(Boolean).join(': ');
   if (code === 401) throw new BLError(401, `BrickLink refused the keys (${detail}). Check the four BrickLink values, and that the access token was made with IP address 0.0.0.0 and mask 0.0.0.0.`);
+  if (code === 429 || /too_?many|limit/i.test(detail)) throw new BLError(429, `BrickLink's limit of 5,000 calls a day is used up (${detail || code}). Try again tomorrow.`);
   if (code === 403) throw new BLError(403, `BrickLink said no (${detail}). The API needs a BrickLink store account.`);
   throw new BLError(code, `BrickLink error ${code}${detail ? ': ' + detail : ''}`);
 }
@@ -158,7 +159,9 @@ async function lists(env) {
     const c = cached[k];
     if (c && c.sig === sig(o) && c.items.length) out.push({ ref: String(o.order_id), name: `#${o.order_id} · ${o.buyer_name || 'buyer'}`, items: c.items });
   });
-  return { v: 1, lists: out, more: orders.length - out.length, ...(failed ? { failed } : {}) };
+  // more: orders not read yet (over the limit, or BrickLink failed); the next refresh gets them.
+  const more = orders.filter((o, k) => !(cached[k] && cached[k].sig === sig(o))).length;
+  return { v: 1, lists: out, more, ...(failed ? { failed } : {}) };
 }
 const lineKey = i => [i.type, i.id, i.color, i.cond || ''].join('|');
 function sameLines(a, b) {
@@ -307,7 +310,7 @@ export default {
       }
       return json({ error: 'not found' }, 404);
     } catch (e) {
-      // BrickLink trouble shows on the phone as "Server 502"; the setup page explains it.
+      // The message shows on the phone and on the setup page.
       return json({ error: e.message }, e instanceof BLError ? 502 : 500);
     }
   },

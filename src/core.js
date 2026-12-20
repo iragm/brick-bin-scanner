@@ -44,23 +44,30 @@ const BUILTIN_COLORS = new Map(COLORS.map(c => [c[1], { n: c[2], h: c[3] }]));
 const DIM = /(\d+(?:\/\d+)?)\s*x\s*(\d+(?:\/\d+)?)(?:\s*x\s*(\d+(?:\/\d+)?))?/gi;
 const dv = s => s.includes('/') ? s.split('/')[0] / s.split('/')[1] : +s;
 const dk = d => '#' + d.slice().sort((a, b) => dv(a) - dv(b) || (a < b ? -1 : 1)).join('x');
-function tokens(text) {
+function tokens(text, full) {
   const out = [];
   const rest = String(text).toLowerCase().replace(DIM, (m, a, b, c) => {
     const d = [a, b, c].filter(Boolean);
     out.push(dk(d));
+    if (full) full.push(dk(d));
     if (d.length === 3) out.push(dk([d[0], d[1]]), dk([d[0], d[2]]), dk([d[1], d[2]]));
     return ' ';
   });
   for (const w of rest.split(/[^a-z0-9/.\-]+/)) if (w) out.push(w);
   return out;
 }
-function indexPart(id, name, type = 'P') {
-  return { id, name, type, idl: id.toLowerCase(), tok: tokens(name) };
+// Flags: Duplo, and printed or stickered. The built-in part list has them;
+// names from a BrickLink catalog file get them from the name.
+const DUPLO = 1, DECOR = 2;
+const nameFlags = n => (/\bduplo\b/i.test(n) ? DUPLO : 0) | (/\b(print|printed|pattern|sticker|decorated)\b/i.test(n) ? DECOR : 0);
+// info: flags + 4 x how common the part is (0-15).
+function indexPart(id, name, type = 'P', info = 0) {
+  const sz = [], tok = tokens(name, sz);
+  return { id, name, type, f: info & 3, pop: info >> 2, idl: id.toLowerCase(), tok, sz, words: tok.filter(w => w[0] !== '#').length };
 }
-function search(index, query, limit = 30) {
-  const q = tokens(query);
-  const ql = query.trim().toLowerCase();
+function search(index, query, limit = 30, keep = null) {
+  const qs = [], q = tokens(query, qs);
+  const ql = query.trim().toLowerCase(), qw = q.filter(w => w[0] !== '#').length;
   if (!q.length) return [];
   const hits = [];
   for (const e of index) {
@@ -69,8 +76,11 @@ function search(index, query, limit = 30) {
       if (t[0] === '#') { if (!e.tok.includes(t)) { ok = false; break } }
       else if (!e.idl.startsWith(t) && !e.tok.some(w => w.startsWith(t))) { ok = false; break }
     }
-    if (!ok) continue;
-    const score = e.idl === ql ? 0 : e.idl.startsWith(ql) ? 1 : 2 + e.name.length / 1000;
+    if (!ok || keep && !keep(e)) continue;
+    // Number matches first, then parts whose own size is the one asked for
+    // (not a 1 x 4 inside 1 x 4 x 3), common parts, then the fewest extra words.
+    const score = e.idl === ql ? 0 : e.idl.startsWith(ql) ? 1
+      : 2 + (qs.every(t => e.sz.includes(t)) ? 0 : 0.5) + Math.max(0, e.words - qw) * 0.02 + e.name.length / 1000 - e.pop * 0.06;
     hits.push([score, e]);
   }
   hits.sort((a, b) => a[0] - b[0]);
@@ -263,10 +273,13 @@ async function unpack(str) {
 function labelPdf(ids, tags, sizeMm, paper = 'letter') {
   const PT = 72 / 25.4;
   const [PW, PH] = paper === 'a4' ? [210, 297] : [215.9, 279.4];
-  const M = 10, q = sizeMm / 8, textH = Math.max(3.5, sizeMm * 0.14), gap = 3;
-  const cw = sizeMm + 2 * q, ch = sizeMm + 2 * q + textH + 1.5;
+  // q: white quiet zone, one module wide. The number sits in the lower one,
+  // half a module below the tag, so it stays close without touching the code.
+  const M = 10, q = sizeMm / 8, textH = Math.max(3.5, sizeMm * 0.14), gap = 3, cap = textH * 0.72;
+  const below = Math.max(q, q / 2 + cap + 1);
+  const cw = sizeMm + 2 * q, ch = q + sizeMm + below;
   const cols = Math.max(1, Math.floor((PW - 2 * M + gap) / (cw + gap)));
-  const rows = Math.max(1, Math.floor((PH - 2 * M - 8 + gap) / (ch + gap)));
+  const rows = Math.max(1, Math.floor((PH - 2 * M + gap) / (ch + gap)));
   const per = cols * rows, pages = [];
   const x0 = (PW - (cols * cw + (cols - 1) * gap)) / 2;
   const f = n => (Math.round(n * PT * 100) / 100).toString();
@@ -282,12 +295,8 @@ function labelPdf(ids, tags, sizeMm, paper = 'letter') {
         c += `${f(tx + x * mod)} ${f(ty + sizeMm - (r + 1) * mod)} ${f((e - x) * mod)} ${f(mod * 1.004)} re f\n`; x = e - 1;
       }
       const fs = textH * PT, label = String(id), w = label.length * fs * 0.556;
-      c += `0 g BT /F1 ${fs.toFixed(1)} Tf ${(cx * PT + (cw * PT - w) / 2).toFixed(2)} ${f(top - ch + 1.2)} Td (${label}) Tj ET\n`;
+      c += `0 g BT /F1 ${fs.toFixed(1)} Tf ${(cx * PT + (cw * PT - w) / 2).toFixed(2)} ${f(ty - q / 2 - cap)} Td (${label}) Tj ET\n`;
     });
-    const ly = 8;
-    c += `0 G 0.6 w ${f(M)} ${f(ly)} m ${f(M + 100)} ${f(ly)} l S\n`;
-    for (let t = 0; t <= 10; t++) c += `${f(M + t * 10)} ${f(ly)} m ${f(M + t * 10)} ${f(ly + (t % 5 ? 1.5 : 3))} l S\n`;
-    c += `0 g BT /F1 7 Tf ${f(M + 103)} ${f(ly)} Td (100 mm. Print at 100%) Tj ET\n`;
     pages.push(c);
   }
   const objs = ['<< /Type /Catalog /Pages 2 0 R >>', '', '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
@@ -337,7 +346,7 @@ function cleanItem(i) {
 const cleanItems = items => (Array.isArray(items) ? items : []).map(cleanItem).filter(Boolean);
 const hex6 = h => /^[0-9a-f]{6}$/i.test(String(h || '').replace('#', '')) ? String(h).replace('#', '') : '';
 const safeImg = u => typeof u === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(u) ? u : '';
-// A bin: {id, parts:[{t, id, c:'all'|[colors]}], img, at}
+// A bin: {id, name, parts:[{t, id, c:'all'|[colors]}], img, at}. The first part is the one a far tag shows.
 function cleanBins(bins) {
   const out = {};
   for (const [k, b] of Object.entries(bins && typeof bins === 'object' ? bins : {})) {
@@ -350,13 +359,15 @@ function cleanBins(bins) {
       return c === 'all' || c.length ? { t: it.type, id: it.id, c } : null;
     }).filter(Boolean);
     const o = { id: tag, parts, at: int(b.at, 0, 1e15, 0) };
+    const name = String(b.name ?? '').trim().slice(0, 60);
+    if (name) o.name = name;
     if (safeImg(b.img)) o.img = b.img;
     out[tag] = o;
   }
   return out;
 }
 
-// ---------- server (README: "Connect a server") ----------
+// ---------- server (README: "Your own server") ----------
 const API_VERSION = 1;
 // Base URL plus path. https only, except on this computer for testing.
 function apiUrl(base, path) {
@@ -400,7 +411,7 @@ function parseConnect(hash) {
   return { endpoint: endpoint.trim().replace(/\/+$/, ''), token };
 }
 
-return { COLORS, LDRAW_TO_BL, BL_TO_LDRAW, BUILTIN_COLORS, tokens, indexPart, search, csvRows, parseCatalog, parseWanted, wantedXml,
+return { COLORS, LDRAW_TO_BL, BL_TO_LDRAW, BUILTIN_COLORS, DUPLO, DECOR, nameFlags, tokens, indexPart, search, csvRows, parseCatalog, parseWanted, wantedXml,
   mergeItems, zipDecrypt, unzip, parseLdraw, parseIo, pack, unpack, labelPdf, parseIds, esc,
   API_VERSION, apiUrl, parseRemote, resultsBody, parseConnect, cleanItem, cleanItems, cleanBins, hex6, safeImg };
 })();

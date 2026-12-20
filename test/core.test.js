@@ -17,6 +17,21 @@ const C = require('../src/core.js');
   assert.deepStrictEqual(ids('round 1x1'), ['3062b']);
   assert.deepStrictEqual(ids('3001'), ['3001']);
   assert.deepStrictEqual(ids('brick 4x2'), ['3001']);
+  // the same size either way round; own size, then common parts first; flags hide
+  const idx2 = [C.indexPart('3023', 'Plate 1 x 2', 'P', 13 * 4), C.indexPart('4175', 'Plate Special 1 x 2 with Ladder', 'P', 6 * 4),
+    C.indexPart('3023pb09', "Plate 1 x 2 with 'AMG' Print", 'P', 2), C.indexPart('3794', 'Plate 1 x 2 Jumper', 'P', 1 * 4),
+    C.indexPart('4066', 'Duplo Brick 1 x 2 x 2', 'P', 1), C.indexPart('3245c', 'Brick 1 x 2 x 2 with Inside Stud Holder', 'P', 10 * 4),
+    C.indexPart('772', 'Brick 1 x 2 x 2 without Bottom Tube', 'P', 4)];
+  const ids2 = (q, keep) => C.search(idx2, q, 30, keep).map(e => e.id);
+  assert.deepStrictEqual(ids2('1x2 plate'), ids2('2x1 plate'));
+  assert.deepStrictEqual(ids2('2 x 1 plate').slice(0, 2), ['3023', '4175']);
+  assert.deepStrictEqual(ids2('2x2x1 brick')[0], '3245c');
+  const plain = e => !(e.f & (C.DUPLO | C.DECOR));
+  assert.ok(!ids2('plate 1x2', plain).includes('3023pb09') && !ids2('1x2x2', plain).includes('4066'));
+  assert.ok(ids2('1x2x2').includes('4066'));
+  assert.strictEqual(C.nameFlags('Duplo Brick 2 x 2'), C.DUPLO);
+  assert.strictEqual(C.nameFlags('Tile 1 x 1 with Coin Print'), C.DECOR);
+  assert.strictEqual(C.nameFlags('Brick 2 x 4'), 0);
 
   // wanted list XML
   const xml = `<INVENTORY><ITEM><ITEMTYPE>P</ITEMTYPE><ITEMID>3001</ITEMID><COLOR>5</COLOR><MINQTY>4</MINQTY></ITEM>
@@ -66,6 +81,11 @@ const C = require('../src/core.js');
   assert.deepStrictEqual(C.parseIds('5, 12-14'), [5, 12, 13, 14]);
   fs.writeFileSync('/tmp/labels50.pdf', p.pdf);
   fs.writeFileSync('/tmp/labels40.pdf', C.labelPdf(C.parseIds('27-60'), tags, 40).pdf);
+  // labels: no scale bar, number close under the tag
+  assert.ok(!p.pdf.includes('100 mm'));
+  // bins keep a name
+  assert.deepStrictEqual(C.cleanBins({ 31: { name: ' Pirates ', parts: [{ t: 'P', id: '3001', c: 'all' }] }, 32: { name: 5, parts: [] } })[31].name, 'Pirates');
+  assert.strictEqual(C.cleanBins({ 32: { name: '', parts: [] } })[32].name, undefined);
   // server contract
   assert.strictEqual(C.apiUrl('https://x.example/api/', '/lists'), 'https://x.example/api/lists');
   assert.strictEqual(C.apiUrl('http://localhost:8787', '/lists'), 'http://localhost:8787/lists');

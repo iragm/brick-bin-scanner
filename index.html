@@ -46,7 +46,7 @@ input[type=checkbox],input[type=radio]{width:20px;height:20px;accent-color:var(-
 #rings{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 #ov{position:absolute;inset:0;pointer-events:none}
 /* Tag cards: a 100px square mapped onto each tag with matrix3d, so they sit inside the code at its size and angle. */
-.oc{position:absolute;left:0;top:0;width:100px;height:100px;box-sizing:border-box;transform-origin:0 0;pointer-events:auto;cursor:pointer;background:rgba(14,17,22,.9);border-radius:7px;overflow:hidden;display:grid;gap:3px;padding:4px;color:var(--ink);font-weight:700;will-change:transform}
+.oc{position:absolute;left:0;top:0;width:100px;height:100px;box-sizing:border-box;transform-origin:0 0;pointer-events:auto;cursor:pointer;background:rgba(14,17,22,.9);border-radius:7px;overflow:hidden;display:grid;gap:3px;padding:4px;color:var(--ink);font-weight:700}
 .oc.g1{grid-template:1fr/1fr}.oc.g2{grid-template:1fr/1fr 1fr}.oc.g4{grid-template:1fr 1fr/1fr 1fr}
 .oc .c{position:relative;display:flex;align-items:center;justify-content:center;border-radius:5px;background:#1E242C;min-width:0;min-height:0;overflow:hidden;padding:0;color:inherit}
 .oc .c img,.oc .c>svg{max-width:84%;max-height:84%;object-fit:contain}
@@ -62,6 +62,9 @@ input[type=checkbox],input[type=radio]{width:20px;height:20px;accent-color:var(-
 .oc.done{background:rgba(35,110,52,.95);color:#fff;place-items:center}
 .oc.done svg{width:46px;height:46px;stroke-width:3}
 .oc.map{background:var(--acc);color:var(--on);place-items:center;font-size:24px}
+.oc.map .lb{line-height:1.3;padding:2px 4px}
+.oc .bnm{position:absolute;left:0;right:0;bottom:0;padding:2px 4px;font-size:10px;line-height:1.2;text-align:center;background:rgba(14,17,22,.88);color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.grip{width:28px;height:44px;flex:none;display:flex;align-items:center;justify-content:center;color:var(--faint);touch-action:none;cursor:grab;margin-left:-4px}
 .oc.map.here{background:#1E3A27;color:var(--ok);font-size:15px}
 #assignBar .big{width:64px;height:64px;border-radius:12px}
 #camMsg{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;color:var(--soft)}
@@ -105,8 +108,11 @@ body.nofull #toast{bottom:12px}
 .drop{height:56px;border-radius:12px;border:1.5px dashed #56616E;display:flex;align-items:center;justify-content:center;gap:8px;font-weight:600;cursor:pointer;position:relative}
 .drop input{position:absolute;inset:0;opacity:0;cursor:pointer;height:100%}
 .prev{display:flex;flex-wrap:wrap;gap:10px;padding:12px;align-content:flex-start}
-.prev figure{margin:0;display:flex;flex-direction:column;align-items:center;gap:4px;font-size:10px;color:var(--soft)}
+.prev figure{margin:0;display:flex;flex-direction:column;align-items:center;gap:0;font-size:10px;color:var(--soft)}
 .prev canvas{background:#F4F4F4;border-radius:3px;padding:6px;image-rendering:pixelated}
+#elsewhere{position:fixed;inset:0;z-index:60;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;font-weight:600}
+.steps{padding:12px 14px}.steps summary{cursor:pointer;min-height:32px;display:flex;align-items:center}.steps ol{margin:10px 0 0;padding-left:20px;display:flex;flex-direction:column;gap:10px;color:var(--soft)}.steps a{color:var(--acc)}.steps .btn{color:var(--ink);margin:2px 0 6px}
+code{background:var(--s2);padding:1px 5px;border-radius:4px;font-size:13px}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style></head><body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -129,6 +135,7 @@ body.nofull #toast{bottom:12px}
 <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol>
 <symbol id="i-ext" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14L21 3"/></symbol>
 <symbol id="i-sync" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 3v5h5"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 21v-5h-5"/></symbol>
+<symbol id="i-grip" viewBox="0 0 24 24"><path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" stroke-width="3.2"/></symbol>
 <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></symbol>
 <symbol id="i-brick" viewBox="0 0 28 20"><rect x="3" y="2" width="6" height="4" rx="1"/><rect x="11" y="2" width="6" height="4" rx="1"/><rect x="19" y="2" width="6" height="4" rx="1"/><rect x="1" y="6" width="26" height="12" rx="2"/></symbol>
 </svg>
@@ -156,6 +163,7 @@ body.nofull #toast{bottom:12px}
 <div id="scrim" hidden></div><div id="sheet" role="dialog" aria-modal="true" hidden></div>
 <div id="mscrim" hidden></div><div id="modal" role="alertdialog" aria-modal="true" hidden></div>
 <div id="toast" role="status" hidden></div>
+<div id="elsewhere" hidden><span>Open in another tab</span><button class="btn pri" id="elseGo">Use here</button></div>
 
 <script type="text/plain" id="lib">
 var AprilTagWasm = (function() {
@@ -243,23 +251,30 @@ const BUILTIN_COLORS = new Map(COLORS.map(c => [c[1], { n: c[2], h: c[3] }]));
 const DIM = /(\d+(?:\/\d+)?)\s*x\s*(\d+(?:\/\d+)?)(?:\s*x\s*(\d+(?:\/\d+)?))?/gi;
 const dv = s => s.includes('/') ? s.split('/')[0] / s.split('/')[1] : +s;
 const dk = d => '#' + d.slice().sort((a, b) => dv(a) - dv(b) || (a < b ? -1 : 1)).join('x');
-function tokens(text) {
+function tokens(text, full) {
   const out = [];
   const rest = String(text).toLowerCase().replace(DIM, (m, a, b, c) => {
     const d = [a, b, c].filter(Boolean);
     out.push(dk(d));
+    if (full) full.push(dk(d));
     if (d.length === 3) out.push(dk([d[0], d[1]]), dk([d[0], d[2]]), dk([d[1], d[2]]));
     return ' ';
   });
   for (const w of rest.split(/[^a-z0-9/.\-]+/)) if (w) out.push(w);
   return out;
 }
-function indexPart(id, name, type = 'P') {
-  return { id, name, type, idl: id.toLowerCase(), tok: tokens(name) };
+// Flags: Duplo, and printed or stickered. The built-in part list has them;
+// names from a BrickLink catalog file get them from the name.
+const DUPLO = 1, DECOR = 2;
+const nameFlags = n => (/\bduplo\b/i.test(n) ? DUPLO : 0) | (/\b(print|printed|pattern|sticker|decorated)\b/i.test(n) ? DECOR : 0);
+// info: flags + 4 x how common the part is (0-15).
+function indexPart(id, name, type = 'P', info = 0) {
+  const sz = [], tok = tokens(name, sz);
+  return { id, name, type, f: info & 3, pop: info >> 2, idl: id.toLowerCase(), tok, sz, words: tok.filter(w => w[0] !== '#').length };
 }
-function search(index, query, limit = 30) {
-  const q = tokens(query);
-  const ql = query.trim().toLowerCase();
+function search(index, query, limit = 30, keep = null) {
+  const qs = [], q = tokens(query, qs);
+  const ql = query.trim().toLowerCase(), qw = q.filter(w => w[0] !== '#').length;
   if (!q.length) return [];
   const hits = [];
   for (const e of index) {
@@ -268,8 +283,11 @@ function search(index, query, limit = 30) {
       if (t[0] === '#') { if (!e.tok.includes(t)) { ok = false; break } }
       else if (!e.idl.startsWith(t) && !e.tok.some(w => w.startsWith(t))) { ok = false; break }
     }
-    if (!ok) continue;
-    const score = e.idl === ql ? 0 : e.idl.startsWith(ql) ? 1 : 2 + e.name.length / 1000;
+    if (!ok || keep && !keep(e)) continue;
+    // Number matches first, then parts whose own size is the one asked for
+    // (not a 1 x 4 inside 1 x 4 x 3), common parts, then the fewest extra words.
+    const score = e.idl === ql ? 0 : e.idl.startsWith(ql) ? 1
+      : 2 + (qs.every(t => e.sz.includes(t)) ? 0 : 0.5) + Math.max(0, e.words - qw) * 0.02 + e.name.length / 1000 - e.pop * 0.06;
     hits.push([score, e]);
   }
   hits.sort((a, b) => a[0] - b[0]);
@@ -462,10 +480,13 @@ async function unpack(str) {
 function labelPdf(ids, tags, sizeMm, paper = 'letter') {
   const PT = 72 / 25.4;
   const [PW, PH] = paper === 'a4' ? [210, 297] : [215.9, 279.4];
-  const M = 10, q = sizeMm / 8, textH = Math.max(3.5, sizeMm * 0.14), gap = 3;
-  const cw = sizeMm + 2 * q, ch = sizeMm + 2 * q + textH + 1.5;
+  // q: white quiet zone, one module wide. The number sits in the lower one,
+  // half a module below the tag, so it stays close without touching the code.
+  const M = 10, q = sizeMm / 8, textH = Math.max(3.5, sizeMm * 0.14), gap = 3, cap = textH * 0.72;
+  const below = Math.max(q, q / 2 + cap + 1);
+  const cw = sizeMm + 2 * q, ch = q + sizeMm + below;
   const cols = Math.max(1, Math.floor((PW - 2 * M + gap) / (cw + gap)));
-  const rows = Math.max(1, Math.floor((PH - 2 * M - 8 + gap) / (ch + gap)));
+  const rows = Math.max(1, Math.floor((PH - 2 * M + gap) / (ch + gap)));
   const per = cols * rows, pages = [];
   const x0 = (PW - (cols * cw + (cols - 1) * gap)) / 2;
   const f = n => (Math.round(n * PT * 100) / 100).toString();
@@ -481,12 +502,8 @@ function labelPdf(ids, tags, sizeMm, paper = 'letter') {
         c += `${f(tx + x * mod)} ${f(ty + sizeMm - (r + 1) * mod)} ${f((e - x) * mod)} ${f(mod * 1.004)} re f\n`; x = e - 1;
       }
       const fs = textH * PT, label = String(id), w = label.length * fs * 0.556;
-      c += `0 g BT /F1 ${fs.toFixed(1)} Tf ${(cx * PT + (cw * PT - w) / 2).toFixed(2)} ${f(top - ch + 1.2)} Td (${label}) Tj ET\n`;
+      c += `0 g BT /F1 ${fs.toFixed(1)} Tf ${(cx * PT + (cw * PT - w) / 2).toFixed(2)} ${f(ty - q / 2 - cap)} Td (${label}) Tj ET\n`;
     });
-    const ly = 8;
-    c += `0 G 0.6 w ${f(M)} ${f(ly)} m ${f(M + 100)} ${f(ly)} l S\n`;
-    for (let t = 0; t <= 10; t++) c += `${f(M + t * 10)} ${f(ly)} m ${f(M + t * 10)} ${f(ly + (t % 5 ? 1.5 : 3))} l S\n`;
-    c += `0 g BT /F1 7 Tf ${f(M + 103)} ${f(ly)} Td (100 mm. Print at 100%) Tj ET\n`;
     pages.push(c);
   }
   const objs = ['<< /Type /Catalog /Pages 2 0 R >>', '', '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
@@ -536,7 +553,7 @@ function cleanItem(i) {
 const cleanItems = items => (Array.isArray(items) ? items : []).map(cleanItem).filter(Boolean);
 const hex6 = h => /^[0-9a-f]{6}$/i.test(String(h || '').replace('#', '')) ? String(h).replace('#', '') : '';
 const safeImg = u => typeof u === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(u) ? u : '';
-// A bin: {id, parts:[{t, id, c:'all'|[colors]}], img, at}
+// A bin: {id, name, parts:[{t, id, c:'all'|[colors]}], img, at}. The first part is the one a far tag shows.
 function cleanBins(bins) {
   const out = {};
   for (const [k, b] of Object.entries(bins && typeof bins === 'object' ? bins : {})) {
@@ -549,13 +566,15 @@ function cleanBins(bins) {
       return c === 'all' || c.length ? { t: it.type, id: it.id, c } : null;
     }).filter(Boolean);
     const o = { id: tag, parts, at: int(b.at, 0, 1e15, 0) };
+    const name = String(b.name ?? '').trim().slice(0, 60);
+    if (name) o.name = name;
     if (safeImg(b.img)) o.img = b.img;
     out[tag] = o;
   }
   return out;
 }
 
-// ---------- server (README: "Connect a server") ----------
+// ---------- server (README: "Your own server") ----------
 const API_VERSION = 1;
 // Base URL plus path. https only, except on this computer for testing.
 function apiUrl(base, path) {
@@ -599,7 +618,7 @@ function parseConnect(hash) {
   return { endpoint: endpoint.trim().replace(/\/+$/, ''), token };
 }
 
-return { COLORS, LDRAW_TO_BL, BL_TO_LDRAW, BUILTIN_COLORS, tokens, indexPart, search, csvRows, parseCatalog, parseWanted, wantedXml,
+return { COLORS, LDRAW_TO_BL, BL_TO_LDRAW, BUILTIN_COLORS, DUPLO, DECOR, nameFlags, tokens, indexPart, search, csvRows, parseCatalog, parseWanted, wantedXml,
   mergeItems, zipDecrypt, unzip, parseLdraw, parseIo, pack, unpack, labelPdf, parseIds, esc,
   API_VERSION, apiUrl, parseRemote, resultsBody, parseConnect, cleanItem, cleanItems, cleanBins, hex6, safeImg };
 })();
@@ -632,17 +651,22 @@ const DB = {
   },
 };
 const KEYS = ['cfg', 'bins', 'lists', 'session', 'stats', 'exc', 'history', 'ui', 'catParts', 'catColors', 'outbox', 'sentRefs'];
-const DEF = () => ({ cfg: { nextTag: 27, labelMm: 50, count: 1, paper: 'letter', endpoint: '', token: '' }, bins: {}, lists: [], session: null, stats: {},
+const DEF = () => ({ cfg: { nextTag: 27, labelMm: 40, count: 1, paper: 'letter', endpoint: '', token: '', duplo: false, decor: false }, bins: {}, lists: [], session: null, stats: {},
   exc: [], history: [], ui: { tab: 'scan', page: null, assign: null, sel: [], fresh: [] }, catParts: null, catColors: null, outbox: [], sentRefs: {} });
 let S = DEF();
 const dirty = new Set();
 let flushT = 0;
+// One tab at a time: each tab saves whole keys, so two tabs would overwrite each
+// other's bins. A newer tab takes over and the older one stops saving.
+let retired = false;
 function save(...keys) {
+  if (retired) return;
   keys.forEach(k => dirty.add(k));
   clearTimeout(flushT); flushT = setTimeout(flush, 250);
 }
 async function flush() {
   clearTimeout(flushT);
+  if (retired) return;
   const ks = [...dirty]; dirty.clear();
   for (const k of ks) {
     try { await DB.set(k, S[k]) }
@@ -654,7 +678,7 @@ addEventListener('pagehide', flush);
 document.addEventListener('visibilitychange', () => { if (document.hidden) flush() });
 
 // ---------------- catalog ----------------
-let NAMES = new Map(), COLORS = new Map(Core.BUILTIN_COLORS), INDEX = null, BUILTIN = null;
+let NAMES = new Map(), FLAGS = new Map(), COLORS = new Map(Core.BUILTIN_COLORS), INDEX = null, BUILTIN = null;
 // Part names ship with the app (parts.json.gz, from Rebrickable with BrickLink
 // numbers) so search by name works without any setup. A BrickLink catalog
 // file loaded in Data › Catalog takes priority.
@@ -673,29 +697,58 @@ async function loadBuiltin() {
   } catch (e) { console.warn('part names', e); builtinErr = 'Part names did not load' }
 }
 function loadCatalog() {
-  NAMES = new Map();
-  if (BUILTIN) for (const [id, n] of BUILTIN) NAMES.set('P|' + id, n);
+  NAMES = new Map(); FLAGS = new Map();
+  if (BUILTIN) for (const [id, n, f] of BUILTIN) { NAMES.set('P|' + id, n); if (f) FLAGS.set('P|' + id, f) }
   if (S.catParts) for (const [t, id, n] of S.catParts) NAMES.set(t + '|' + id, n);
   COLORS = new Map(Core.BUILTIN_COLORS);
   if (S.catColors) for (const [id, n, h] of S.catColors) COLORS.set(+id, { n: String(n), h: Core.hex6(h) || (COLORS.get(+id) || {}).h || '888888' });
   INDEX = null;
 }
 function index() {
-  if (!INDEX) { INDEX = []; for (const [k, n] of NAMES) { const j = k.indexOf('|'); INDEX.push(Core.indexPart(k.slice(j + 1), n, k.slice(0, j))) } }
+  if (!INDEX) { INDEX = []; for (const [k, n] of NAMES) { const j = k.indexOf('|'); INDEX.push(Core.indexPart(k.slice(j + 1), n, k.slice(0, j), FLAGS.get(k) ?? Core.nameFlags(n))) } }
   return INDEX;
+}
+// Search hides Duplo and printed or stickered parts unless Data › Search shows them.
+// A part number typed in full is always found.
+function find(q, limit) {
+  const hide = (S.cfg.duplo ? 0 : Core.DUPLO) | (S.cfg.decor ? 0 : Core.DECOR), ql = q.trim().toLowerCase();
+  return Core.search(index(), q, limit, e => !(e.f & hide) || e.idl === ql);
 }
 const pname = (t, id) => NAMES.get(t + '|' + id) || '';
 const cname = c => c ? (COLORS.get(c) || {}).n || 'Color ' + c : 'Any color';
 const chex = c => '#' + (Core.hex6((COLORS.get(c) || {}).h) || '888888');
 const IMGT = { P: 'P', M: 'M', S: 'S', G: 'G', B: 'B', C: 'C', I: 'I', O: 'O' };
-function img(t, id, c) {
+// Picture sources in order: BrickLink in the color, Rebrickable's render in
+// the color, BrickLink without a color, then a plain brick icon.
+function imgSrcs(t, id, c) {
   const k = IMGT[t] || 'P';
   id = String(id ?? ''); c = Math.max(0, Math.round(+c) || 0);
-  const src = c ? `https://img.bricklink.com/ItemImage/${k}N/${c}/${encodeURIComponent(id)}.png` : `https://img.bricklink.com/ItemImage/${k}L/${encodeURIComponent(id)}.png`;
-  const ld = c && k === 'P' ? Core.BL_TO_LDRAW.get(c) : null;
-  const alt = ld != null ? `https://cdn.rebrickable.com/media/parts/ldraw/${ld}/${encodeURIComponent(id.toLowerCase())}.png` : '';
-  return `<img src="${src}" alt="" loading="lazy" data-alt="${alt}" onerror="if(this.dataset.alt){this.src=this.dataset.alt;this.dataset.alt=''}else this.outerHTML='<svg viewBox=&quot;0 0 28 20&quot; style=&quot;width:26px;height:20px;fill:${c ? chex(c) : '#9AA3AE'};stroke:#56616E;stroke-width:.8&quot;><use href=&quot;#i-brick&quot;/></svg>'">`;
+  const e = encodeURIComponent(id), plain = `https://img.bricklink.com/ItemImage/${k}L/${e}.png`;
+  if (!c) return [plain];
+  const ld = k === 'P' ? Core.BL_TO_LDRAW.get(c) : null;
+  return [`https://img.bricklink.com/ItemImage/${k}N/${c}/${e}.png`, ...(ld != null ? [`https://cdn.rebrickable.com/media/parts/ldraw/${ld}/${encodeURIComponent(id.toLowerCase())}.png`] : []), plain];
 }
+// Pictures on tag cards load right away: lazy loading can wait forever inside a 3D transform.
+function img(t, id, c, eager) {
+  const [src, ...alt] = imgSrcs(t, id, c);
+  c = Math.max(0, Math.round(+c) || 0);
+  return `<img src="${src}" alt=""${eager ? '' : ' loading="lazy"'} data-alt="${alt.join(' ')}" onerror="const a=this.dataset.alt.split(' ').filter(Boolean);if(a.length){this.dataset.alt=a.slice(1).join(' ');this.src=a[0]}else this.outerHTML='<svg viewBox=&quot;0 0 28 20&quot; style=&quot;width:26px;height:20px;fill:${c ? chex(c) : '#9AA3AE'};stroke:#56616E;stroke-width:.8&quot;><use href=&quot;#i-brick&quot;/></svg>'">`;
+}
+// Fetch pictures ahead of time, a few at a time, so they are already kept on
+// the phone when a bin or list needs them. Only the first source is fetched.
+const warmQ = [], warmed = new Set();
+let warming = 0;
+function warm(parts) {
+  for (const [t, id, c] of parts) { const u = imgSrcs(t, id, c)[0]; if (!warmed.has(u)) { warmed.add(u); warmQ.push(u) } }
+  while (warming < 3 && warmQ.length && navigator.onLine !== false) {
+    warming++;
+    const im = new Image();
+    im.onload = im.onerror = () => { warming--; warm([]) };
+    im.src = warmQ.shift();
+  }
+}
+const warmItems = items => warm(items.map(i => [i.type, i.id, i.color]));
+const warmBins = () => warm(Object.values(S.bins).flatMap(b => b.parts.map(p => [p.t, p.id, p.c === 'all' ? 0 : p.c[0]])));
 
 // ---------------- bins ----------------
 let LOOK = new Map();
@@ -729,6 +782,10 @@ function assign(tag, t, id, colors) {
   if (!p) b.parts.push({ t, id, c: colors === 'all' ? 'all' : [...colors] });
   else if (colors === 'all') p.c = 'all';
   else if (p.c !== 'all') p.c = [...new Set([...p.c, ...colors])];
+  // A mapped part is no longer an exception, in any color "all colors" covers.
+  const n = S.exc.length;
+  S.exc = S.exc.filter(x => !(x.kind !== 'color' && x.t === t && x.id === id && (colors === 'all' || colors.includes(x.c))));
+  if (S.exc.length !== n) save('exc');
   relook(); save('bins');
   return moved;
 }
@@ -775,6 +832,9 @@ function download(name, data, type) {
   a.download = name; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 30000);
 }
+// Name first, then the number small and muted. [title, number] as HTML.
+const label = (t, id) => { const n = pname(t, id); return n ? [E(n), E(id)] : [E(id), ''] };
+const sub = (...a) => a.filter(Boolean).join(' · ');
 const qtyTxt = it => '×' + it.qty + (it.cond === 'U' ? ' used' : it.cond === 'N' ? ' new' : '');
 const fileName = s => String(s).replace(/[^\w .-]+/g, '').trim().replace(/\s+/g, '-') || 'list';
 const mins = ms => { if (ms < 60000) return ms < 1000 ? '0m' : '<1m'; const m = Math.round(ms / 60000); return m < 60 ? m + 'm' : Math.floor(m / 60) + 'h ' + (m % 60) + 'm' };
@@ -938,6 +998,7 @@ function layout() {
   const W = ov.clientWidth, H = ov.clientHeight, vw = vid.videoWidth, vh = vid.videoHeight;
   const s = Math.max(W / vw, H / vh), ox = (W - vw * s) / 2, oy = (H - vh * s) / 2;
   const top = topInset();
+  const solo = vis.size === 1;
   let rings = '';
   for (const [id, el] of cards) if (!vis.has(id)) { el.remove(); cards.delete(id) }
   for (const [id, v] of vis) try {
@@ -952,12 +1013,12 @@ function layout() {
       `<polygon points="${pts}" fill="none" stroke="${st.ring}" stroke-width="${st.w || 3}" stroke-linejoin="round" ${st.dash ? 'stroke-dasharray="8 6"' : ''}/>`;
     // Small tags get a card a little bigger than the tag so it can still be tapped.
     if (side < MIN_SIDE && side > 1) { const k = MIN_SIDE / side; q = q.map(([x, y]) => [cx + (x - cx) * k, cy + (y - cy) * k]); side = MIN_SIDE }
-    const tier = tierOf(side), key = m + ':' + ver + ':' + tier;
+    const tier = tierOf(side), key = m + ':' + ver + ':' + tier + ':' + solo;
     let el = cards.get(id);
     if (!el) { el = document.createElement('div'); el.dataset.tag = id; ov.appendChild(el); cards.set(id, el) }
     if (el.dataset.k !== key) {
       el.dataset.k = key;
-      const c = card(id, m, tier);
+      const c = card(id, m, tier, solo);
       el.hidden = !c;
       if (c) { el.className = 'oc ' + c.cls; el.innerHTML = c.html; el.dataset.act = c.act || ''; el.setAttribute('aria-label', c.label || '') }
     }
@@ -987,22 +1048,26 @@ function cells(list, render, moreAct) {
   if (n > 4) html += `<button class="c more" ${moreAct}>+${n - 3}</button>`;
   return { g, html };
 }
-function card(id, m, tier) {
+// A bin's name shows only when it is the one tag in view.
+const binName = (id, solo) => { const n = solo && S.bins[id] && S.bins[id].name; return n ? `<span class="bnm">${E(n)}</span>` : '' };
+function card(id, m, tier, solo) {
   if (m === 'assign') {
     const a = S.ui.assign, cur = mapCur(); if (!cur) return null;
+    // Just mapped here: green for a moment, and a second tap does nothing.
+    if (flash && flash.tag === id && now() < flash.until) return { cls: 'done g1', act: '', label: `Mapped to bin ${id}`, html: ICON('check') };
     const b = S.bins[id], here = b && b.parts.some(p => p.t === cur.t && p.id === cur.id && (p.c === 'all' || p.c.includes(cur.c)));
-    return { cls: 'map g1' + (here ? ' here' : ''), act: 'map', label: `Map ${cur.id} to bin ${id}`, html: here ? ICON('check') : 'Map' };
+    return { cls: 'map g1' + (here ? ' here' : ''), act: 'map', label: `Map ${cur.id} to bin ${id}`, html: here ? ICON('check') : '<span class="lb">Map</span>' };
   }
   if (m === 'scan') {
     const b = S.bins[id];
-    if (!b || !b.parts.length && !b.img) return { cls: 'new g1', act: 'bin', label: `New bin ${id}`, html: tier ? ICON('plus') : '+' };
-    if (b.img) return { cls: 'g1', act: 'bin', label: `Bin ${id}`, html: `<span class="c"><img class="pic" src="${Core.safeImg(b.img)}" alt=""></span>` };
+    if (!b || !b.parts.length && !b.img) return { cls: 'new g1', act: 'bin', label: `New bin ${id}`, html: (tier ? ICON('plus') : '+') + binName(id, solo) };
+    if (b.img) return { cls: 'g1', act: 'bin', label: `Bin ${id}`, html: `<span class="c"><img class="pic" src="${Core.safeImg(b.img)}" alt=""></span>` + binName(id, solo) };
     const parts = tier === 0 ? b.parts.slice(0, 1) : b.parts;
     const r = cells(parts, p => {
       const c = p.c === 'all' ? 0 : p.c[0];
-      return `<span class="c">${img(p.t, p.id, c)}${tier === 2 ? `<span class="n">${E(p.id)}</span>` : ''}${p.c !== 'all' && tier ? `<span class="s" style="background:${chex(c)}"></span>` : ''}</span>`;
+      return `<span class="c">${img(p.t, p.id, c, 1)}${tier === 2 ? `<span class="n">${E(p.id)}</span>` : ''}${p.c !== 'all' && tier ? `<span class="s" style="background:${chex(c)}"></span>` : ''}</span>`;
     }, '');
-    return { cls: r.g, act: 'bin', label: `Bin ${id}`, html: r.html };
+    return { cls: r.g, act: 'bin', label: `Bin ${id}`, html: r.html + binName(id, solo) };
   }
   const its = binItems(id);
   if (!its.length) return null;
@@ -1011,14 +1076,14 @@ function card(id, m, tier) {
   if (tier === 0) {
     const [it, i] = open[0];
     return open.length === 1
-      ? { cls: 'g1', act: 'pick', label: `Pick ${it.id}`, html: `<span class="c" data-i="${i}">${img(it.type, it.id, it.color)}<span class="q">${it.qty}</span></span>` }
-      : { cls: 'g1', act: 'binlist', label: `${open.length} parts in bin ${id}`, html: `<span class="c">${img(it.type, it.id, it.color)}<span class="q">+${open.length - 1}</span></span>` };
+      ? { cls: 'g1', act: 'pick', label: `Pick ${it.id}`, html: `<span class="c" data-i="${i}">${img(it.type, it.id, it.color, 1)}<span class="q">${it.qty}</span></span>` }
+      : { cls: 'g1', act: 'binlist', label: `${open.length} parts in bin ${id}`, html: `<span class="c">${img(it.type, it.id, it.color, 1)}<span class="q">+${open.length - 1}</span></span>` };
   }
   const multi = S.session.src.length > 1;
-  const r = cells(open, ([it, i]) => `<button class="c" data-act="pick" data-i="${i}" aria-label="Pick ${E(it.id)}">${img(it.type, it.id, it.color)}<span class="q">${E(qtyTxt(it))}</span>` +
+  const r = cells(open, ([it, i]) => `<button class="c" data-act="pick" data-i="${i}" aria-label="Pick ${E(it.id)}">${img(it.type, it.id, it.color, 1)}<span class="q">${E(qtyTxt(it))}</span>` +
     (tier === 2 ? `<span class="n">${E(it.id)}</span>` : '') + (multi ? `<span class="s" style="background:${SRC_COL[it.src % 6]}"></span>` : '') + `</button>`, 'data-act="binlist"');
   const x = tier === 2 && open.length === 1 ? `<button class="x" data-act="miss" data-i="${open[0][1]}" aria-label="Not available">${ICON('x')}</button>` : '';
-  return { cls: r.g, act: open.length === 1 ? 'pick' : '', label: `Bin ${id}`, html: r.html + x };
+  return { cls: r.g, act: open.length === 1 ? 'pick' : '', label: `Bin ${id}`, html: r.html + x + binName(id, solo) };
 }
 $('#ov').onclick = e => {
   const card = e.target.closest('.oc'); if (!card) return;
@@ -1042,14 +1107,16 @@ function showResults() {
   const q = $('#q').value.trim(), r = $('#results');
   if (!q) return closeResults();
   let html = '';
-  const bm = q.match(/^#?(\d+)$/);
-  if (bm && S.bins[+bm[1]]) html += `<button data-bin="${+bm[1]}"><span class="th">${ICON('scan')}</span><b>Bin #${+bm[1]}</b><span class="nm">${S.bins[+bm[1]].parts.length} parts</span></button>`;
-  const hits = Core.search(index(), q, 40);
+  const bm = q.match(/^#?(\d+)$/), ql0 = q.toLowerCase();
+  const bins = Object.values(S.bins).filter(b => bm ? b.id === +bm[1] : b.name && b.name.toLowerCase().includes(ql0)).slice(0, 5);
+  for (const b of bins) html += `<button data-bin="${b.id}"><span class="th">${ICON('scan')}</span><span style="display:flex;flex-direction:column;flex:1"><b>${b.name ? E(b.name) : 'Bin #' + b.id}</b><span class="nm">${sub(b.name ? '#' + b.id : '', b.parts.length + ' parts')}</span></span></button>`;
+  const hits = find(q, 40);
   const ql = q.toLowerCase();
   if (!hits.some(h => h.idl === ql) && /^[\w.-]+$/.test(q) && /\d/.test(q) && !/\d\s*x\s*\d/i.test(q)) hits.unshift({ type: 'P', id: q, name: '' });
   for (const h of hits) {
     const b = binOf(h.type, h.id);
-    html += `<button data-t="${E(h.type)}" data-id="${E(h.id)}"><span class="th">${img(h.type, h.id, 0)}</span><span style="display:flex;flex-direction:column;flex:1"><b>${E(h.id)}</b><span class="nm">${E(h.name || pname(h.type, h.id))}</span></span><span class="bn">${b != null ? '#' + b : '+'}</span></button>`;
+    const [ti, no] = label(h.type, h.id);
+    html += `<button data-t="${E(h.type)}" data-id="${E(h.id)}"><span class="th">${img(h.type, h.id, 0)}</span><span style="display:flex;flex-direction:column;flex:1"><b>${ti}</b><span class="nm">${no}</span></span><span class="bn">${b != null ? '#' + b : '+'}</span></button>`;
   }
   r.innerHTML = html || `<div class="muted" style="padding:16px">${NAMES.size ? 'No match' : builtinErr ? builtinErr + ' · type a part number' : 'Loading part names…'}</div>`;
   r.hidden = false;
@@ -1077,28 +1144,36 @@ function mapCur() {
 }
 function startMap(q, from) {
   q = q.filter(needsMap);
-  if (!q.length) return;
+  if (!q.length) return false;
   S.ui.assign = { q, i: 0, total: q.length, one: false, from };
   S.ui.page = null;
+  warm(q.map(it => [it.t, it.id, it.cs[0]]));
   save('ui'); closeResults(); draw();
+  return true;
 }
 function startAssign(a) { startMap([{ t: a.t, id: a.id, cs: [a.c || 0], force: true }], a.from) }
-function endAssign() { S.ui.assign = null; save('ui'); draw() }
+// Mapping started from Exceptions goes back there.
+function endMap(a) { S.ui.assign = null; if (a && a.from === 'exc') S.ui.page = { t: 'exc' }; save('ui'); draw() }
+function endAssign() { endMap(S.ui.assign) }
 function mapNext() {
   const a = S.ui.assign;
   while (a.i < a.q.length && !needsMap(a.q[a.i])) a.i++;
-  if (a.i >= a.q.length) { S.ui.assign = null; save('ui'); draw(); return false }
+  if (a.i >= a.q.length) { endMap(a); return false }
   save('ui'); ver++; draw(); return true;
 }
+let flash = null;
 function mapHere(tag) {
   const a = S.ui.assign, cur = mapCur(); if (!cur) return;
-  const before = snap('bins', 'session', 'ui');
+  if (flash && flash.tag === tag && now() < flash.until) return;
+  const before = snap('bins', 'session', 'ui', 'exc');
   const it = a.q[a.i];
   const moved = assign(tag, cur.t, cur.id, a.one && cur.c ? [cur.c] : 'all');
   remap(); buzz();
   it.force = false;
+  flash = { tag, until: now() + 1000 };
+  setTimeout(() => { ver++; layout() }, 1000);
   // "Only this color" leaves the part's other colors in the list to map next.
-  if (!unmappedCs(it).length) a.i++;
+  if (!unmappedCs(it).length) { a.i++; a.one = false }
   const more = mapNext();
   toast(`${cur.id} → #${tag}${moved.length ? ' (was #' + moved.join(', #') + ')' : ''}${more ? '' : ' · all mapped'}`, () => restore(before));
 }
@@ -1107,18 +1182,18 @@ function mapSkip() {
   const before = snap('exc', 'ui');
   const it = a.q[a.i];
   for (const c of unmappedCs(it).length ? unmappedCs(it) : [cur.c]) addExc('unassigned', { t: cur.t, id: cur.id, c });
-  a.q[a.i].force = false; a.i++;
+  a.q[a.i].force = false; a.i++; a.one = false;
   mapNext();
   toast(`${cur.id} skipped`, () => restore(before));
 }
 function drawAssignBar() {
   const a = S.ui.assign, cur = mapCur();
   if (!cur) { S.ui.assign = null; save('ui'); return draw() }
-  const name = pname(cur.t, cur.id);
+  const [ti, no] = label(cur.t, cur.id);
   const done = a.i, pct = a.total ? done / a.total * 100 : 0;
-  $('#assignBar').innerHTML = `<div class="l1"><button class="ib" id="aClose" aria-label="Stop mapping">${ICON('x')}</button>
+  $('#assignBar').innerHTML = `<b class="sm" style="font-size:14px">Scan the bin for this part</b><div class="l1"><button class="ib" id="aClose" aria-label="Stop mapping">${ICON('x')}</button>
     <span class="th big">${img(cur.t, cur.id, cur.c)}</span>
-    <span style="display:flex;flex-direction:column;flex:1;min-width:0"><b class="big" style="font-size:20px">${E(cur.id)}</b><span class="sm muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${E(name)}</span></span>
+    <span style="display:flex;flex-direction:column;flex:1;min-width:0"><b style="font-size:17px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${ti}</b><span class="sm muted">${no}</span></span>
     ${a.total > 1 ? `<button class="btn ghost" id="aSkip" style="height:44px;flex:none;padding:0 14px">Skip</button>` : ''}</div>
    <div style="display:flex;align-items:center;gap:8px">${cur.c ? `<button class="chip ${a.one ? '' : 'on'}" data-one="0" style="height:32px">All colors</button><button class="chip ${a.one ? 'on' : ''}" data-one="1" style="height:32px"><span class="dot" style="background:${chex(cur.c)}"></span>${E(cname(cur.c))} only</button>` : ''}
     ${a.total > 1 ? `<span class="bar6"><i style="width:${pct}%"></i></span><b class="sm">${done}/${a.total}</b>` : ''}</div>`;
@@ -1127,7 +1202,7 @@ function drawAssignBar() {
   $('#assignBar').querySelectorAll('[data-one]').forEach(b => b.onclick = () => { a.one = b.dataset.one === '1'; save('ui'); ver++; drawAssignBar(); layout() });
 }
 // Unmapped parts of these lists, one entry per part with its colors.
-function mapQueue(lists) {
+function mapQueue(lists, sort = true) {
   const m = new Map();
   for (const l of lists) for (const i of l.items) {
     if (binFor(i.type, i.id, i.color) != null) continue;
@@ -1135,7 +1210,8 @@ function mapQueue(lists) {
     const o = m.get(k) || m.set(k, { t: i.type, id: i.id, cs: [] }).get(k);
     if (!o.cs.includes(i.color)) o.cs.push(i.color);
   }
-  return [...m.values()].sort((x, y) => x.id.localeCompare(y.id, undefined, { numeric: true }));
+  const q = [...m.values()];
+  return sort ? q.sort((x, y) => x.id.localeCompare(y.id, undefined, { numeric: true })) : q;
 }
 async function offerMap() {
   const keys = S.ui.fresh || [];
@@ -1219,7 +1295,8 @@ function drawPickBar() {
    <div style="display:flex;align-items:center;gap:10px"><span class="bar6"><i style="width:${its.length ? done / its.length * 100 : 0}%"></i></span><b class="sm">${done}/${its.length}</b><span class="sm muted">${mins(s.active)} · ~${mins(left)}</span></div>`;
   $('#pFin').onclick = finish;
   $('#pDis').onclick = async () => {
-    if (!await confirmBox('Discard this pick? Nothing is sent and the lists stay.', 'Discard')) return;
+    const orders = s.src.some(x => x.ref != null);
+    if (!await confirmBox(`Discard this pick? Picked marks are cleared${orders ? ' and orders stay open' : ''}. Lists stay.`, 'Discard')) return;
     S.session = null; save('session'); go('data');
   };
   if (un) $('#pUn').onclick = () => open({ t: 'unassigned' });
@@ -1241,7 +1318,10 @@ async function finish() {
     else if (it.st === 'missing') addExc('missing', { t: it.type, id: it.id, c: it.color }, '#' + it.bin);
   }
   s.done = now();
-  save('session'); queueResults(s); open({ t: 'report' });
+  // Finished lists are not chosen for the next pick.
+  const keys = new Set(s.src.map(x => x.key));
+  S.ui.sel = S.ui.sel.filter(k => !keys.has(k));
+  save('session', 'ui'); queueResults(s); open({ t: 'report' });
 }
 function binList(tag) {
   const its = binItems(tag).filter(([it]) => it.st === 'open');
@@ -1265,12 +1345,12 @@ $('#full').addEventListener('click', e => { if (e.target.closest('[data-back]'))
 
 function pageBin(f, p) {
   const tag = p.tag, b = S.bins[tag] || { id: tag, parts: [] };
-  f.innerHTML = head(`#${tag}`) + `
+  f.innerHTML = head(`#${tag}`, `<input id="bName" placeholder="Name" value="${E(b.name || '')}" maxlength="60" autocomplete="off" aria-label="Bin name" style="flex:1.6">`) + `
    <div style="position:relative"><input id="bq" type="search" placeholder="Part name or #" autocomplete="off" aria-label="Add part"><div id="bres" class="card list" style="margin-top:4px;overflow:hidden" hidden></div></div>
    <div class="list" id="bparts">${b.parts.map((pt, k) => `
     <div class="card" style="padding:12px;display:flex;flex-direction:column;gap:10px;${p.hl === pt.t + '|' + pt.id ? 'border-color:var(--acc)' : ''}">
-     <div style="display:flex;align-items:center;gap:10px"><span class="th">${img(pt.t, pt.id, pt.c === 'all' ? 0 : pt.c[0])}</span>
-      <span style="display:flex;flex-direction:column;flex:1"><b>${E(pt.id)}</b><span class="sm muted">${E(pname(pt.t, pt.id))}</span></span>
+     <div style="display:flex;align-items:center;gap:10px">${b.parts.length > 1 ? `<button class="grip" data-grip="${k}" aria-label="Drag to reorder">${ICON('grip')}</button>` : ''}<span class="th">${img(pt.t, pt.id, pt.c === 'all' ? 0 : pt.c[0])}</span>
+      <span style="display:flex;flex-direction:column;flex:1">${(([ti, no]) => `<b>${ti}</b><span class="sm muted">${no}</span>`)(label(pt.t, pt.id))}</span>
       <button class="ib" style="border:0;background:none" data-rm="${k}" aria-label="Remove ${E(pt.id)}">${ICON('x')}</button></div>
      <div style="display:flex;gap:6px;flex-wrap:wrap">${pt.c === 'all'
       ? `<button class="chip on" data-some="${k}">All colors</button>`
@@ -1286,14 +1366,14 @@ function pageBin(f, p) {
   const q = $('#bq'), res = $('#bres');
   q.oninput = () => {
     const v = q.value.trim(); if (!v) { res.hidden = true; return }
-    const hits = Core.search(index(), v, 8);
+    const hits = find(v, 8);
     if (!hits.some(h => h.idl === v.toLowerCase()) && /^[\w.-]+$/.test(v) && /\d/.test(v) && !/\d\s*x\s*\d/i.test(v)) hits.unshift({ type: 'P', id: v, name: '' });
-    res.innerHTML = hits.map(h => { const ob = binOf(h.type, h.id); return `<button data-t="${E(h.type)}" data-id="${E(h.id)}" style="min-height:52px;display:flex;align-items:center;gap:10px;padding:4px 12px;text-align:left"><span class="th" style="width:36px;height:36px">${img(h.type, h.id, 0)}</span><b>${E(h.id)}</b><span class="sm muted" style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${E(h.name || pname(h.type, h.id))}</span>${ob != null && ob !== tag ? `<span class="sm" style="color:var(--warn)">#${ob}</span>` : ''}</button>` }).join('');
+    res.innerHTML = hits.map(h => { const ob = binOf(h.type, h.id), [ti, no] = label(h.type, h.id); return `<button data-t="${E(h.type)}" data-id="${E(h.id)}" style="min-height:52px;display:flex;align-items:center;gap:10px;padding:4px 12px;text-align:left"><span class="th" style="width:36px;height:36px">${img(h.type, h.id, 0)}</span><span style="display:flex;flex-direction:column;flex:1;min-width:0"><b style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${ti}</b><span class="sm muted">${no}</span></span>${ob != null && ob !== tag ? `<span class="sm" style="color:var(--warn)">#${ob}</span>` : ''}</button>` }).join('');
     res.hidden = !hits.length;
   };
   res.onclick = e => {
     const h = e.target.closest('[data-id]'); if (!h) return;
-    const before = snap('bins', 'session');
+    const before = snap('bins', 'session', 'exc');
     const moved = assign(tag, h.dataset.t, h.dataset.id, 'all'); remap();
     p.hl = h.dataset.t + '|' + h.dataset.id; save('ui'); drawPage();
     if (moved.length) toast(`Moved from #${moved.join(', #')}`, () => { restore(before) });
@@ -1308,6 +1388,35 @@ function pageBin(f, p) {
     else if (t.dataset.all != null) { bin.parts[+t.dataset.all].c = 'all'; done() }
     else if (t.dataset.rmc) { const [k, c] = t.dataset.rmc.split(':').map(Number); const pt = bin.parts[k]; pt.c = pt.c.filter(x => x !== c); done(`${cname(c)} removed`) }
     else if (t.dataset.some != null || t.dataset.addc != null) colorPicker(tag, +(t.dataset.some ?? t.dataset.addc));
+  };
+  $('#bName').onchange = () => {
+    const v = $('#bName').value.trim().slice(0, 60);
+    if (v) ensureBin(tag).name = v; else if (S.bins[tag]) delete S.bins[tag].name;
+    save('bins'); ver++;
+  };
+  // Drag a part by its handle to reorder. The first part is the one a far-away tag shows.
+  f.querySelector('#bparts').onpointerdown = e => {
+    const g = e.target.closest('[data-grip]'); if (!g) return;
+    e.preventDefault();
+    const list = f.querySelector('#bparts'), rows = [...list.children], from = +g.dataset.grip, row = rows[from];
+    const box = rows.map(r => r.getBoundingClientRect()), y0 = e.clientY, step = box[from].height + 6;
+    let to = from;
+    g.setPointerCapture(e.pointerId);
+    row.style.position = 'relative'; row.style.zIndex = 2;
+    const move = ev => {
+      const dy = ev.clientY - y0, mid = box[from].top + box[from].height / 2 + dy;
+      row.style.transform = `translateY(${dy}px)`;
+      to = box.filter((b, i) => i !== from && b.top + b.height / 2 < mid).length;
+      rows.forEach((r, i) => { if (i !== from) r.style.transform = from < to && i > from && i <= to ? `translateY(${-step}px)` : from > to && i >= to && i < from ? `translateY(${step}px)` : '' });
+    };
+    const up = () => {
+      g.onpointermove = g.onpointerup = g.onpointercancel = null;
+      rows.forEach(r => { r.style.transform = '' });
+      const bin = S.bins[tag];
+      if (to !== from && bin) { const [pt] = bin.parts.splice(from, 1); bin.parts.splice(to, 0, pt); save('bins'); ver++ }
+      drawPage();
+    };
+    g.onpointermove = move; g.onpointerup = g.onpointercancel = up;
   };
   $('#bImg').onchange = async e => {
     const file = e.target.files[0]; if (!file) return;
@@ -1341,7 +1450,7 @@ function pageUnassigned(f) {
   const its = s.items.map((it, i) => [it, i]).filter(([it]) => it.st === 'open' && it.bin == null);
   f.innerHTML = head('No bin', its.length > 1 ? `<button class="btn pri" id="uAll" style="height:44px">Map all</button>` : '') + `<div class="list">${its.map(([it, i]) => `
    <div class="mrow"><button data-a="${i}" style="flex:1;display:flex;align-items:center;gap:10px;text-align:left;min-height:44px"><span class="th">${img(it.type, it.id, it.color)}</span>
-    <span style="display:flex;flex-direction:column"><b>${E(it.id)} <span class="muted" style="font-weight:500">×${it.qty}</span></b><span class="sm muted">${E(cname(it.color))}${pname(it.type, it.id) ? ' · ' + E(pname(it.type, it.id)) : ''}</span></span></button>
+    <span style="display:flex;flex-direction:column">${(([ti, no]) => `<b>${ti} <span class="muted" style="font-weight:500">×${it.qty}</span></b><span class="sm muted">${sub(no, E(cname(it.color)))}</span>`)(label(it.type, it.id))}</span></button>
     <button class="ib" data-m="${i}" aria-label="Not available">${ICON('x')}</button></div>`).join('') || '<span class="muted">All parts have bins</span>'}</div>`;
   f.querySelector('.list').onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
@@ -1360,6 +1469,7 @@ function pageReport(f) {
   for (const it of picked) if (it.bin != null && it.dur != null) { const o = per[it.bin] || (per[it.bin] = { n: 0, ms: 0 }); o.n++; o.ms += it.dur }
   const slow = Object.entries(per).map(([b, o]) => [b, o.ms / o.n]).sort((a, b) => b[1] - a[1]).slice(0, 3);
   const mx = slow.length ? slow[0][1] : 1;
+  const kept = s.src.map(x => S.lists.find(l => l.key === x.key && l.fmt !== 'server')).filter(Boolean);
   f.innerHTML = `<div class="hd"><h1>${E(s.src[0].name)}${s.src.length > 1 ? ` <span class="sm muted">+${s.src.length - 1}</span>` : ''}</h1><button class="ib" id="rClose" aria-label="Close">${ICON('x')}</button></div>
    <div class="tiles">
     <div class="tile"><span class="big">${picked.length}<span class="muted" style="font-size:15px">/${its.length}</span></span><span class="sm muted">Picked</span></div>
@@ -1370,11 +1480,13 @@ function pageReport(f) {
     ${slow.map(([b, ms]) => `<div style="display:flex;align-items:center;gap:10px;font-size:13px"><b style="width:44px">#${b}</b><span class="bar6"><i style="width:${ms / mx * 100}%;background:var(--warn)"></i></span><span class="muted" style="width:36px;text-align:right">${Math.round(ms / 1000)}s</span></div>`).join('')}</div>` : ''}
    ${miss.length ? `<div class="list"><span class="lbl">Missing</span>${miss.map(([it, i]) => `
     <div class="mrow"><span class="th" style="width:36px;height:36px">${img(it.type, it.id, it.color)}</span>
-     <a href="https://www.bricklink.com/v2/catalog/catalogitem.page?${it.type}=${encodeURIComponent(it.id)}${it.color ? '&C=' + it.color : ''}#T=P" target="_blank" rel="noopener" style="display:flex;flex-direction:column;flex:1;color:inherit;text-decoration:none"><b style="font-size:13px">${E(it.id)} <span class="muted" style="font-weight:500">×${it.qty}</span></b><span class="sm muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${E(cname(it.color))}</span></a>
+     <a href="https://www.bricklink.com/v2/catalog/catalogitem.page?${it.type}=${encodeURIComponent(it.id)}${it.color ? '&C=' + it.color : ''}#T=P" target="_blank" rel="noopener" style="display:flex;flex-direction:column;flex:1;color:inherit;text-decoration:none">${(([ti, no]) => `<b style="font-size:13px">${ti} <span class="muted" style="font-weight:500">×${it.qty}</span></b><span class="sm muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${sub(no, E(cname(it.color)))}</span>`)(label(it.type, it.id))}</a>
 </div>`).join('')}</div>` : ''}
    ${s.src.some(x => x.ref != null) ? `<div class="sm muted" id="rSync" style="display:flex;align-items:center;gap:6px">${ICON('sync')}${sentState(s)}</div>` : ''}
-   <div class="row2" style="margin-top:auto">${miss.length ? `<button class="btn pri" id="rXml">XML · ${miss.length}</button><button class="btn sec" id="rCsv">CSV · ${miss.length}</button>` : ''}
-    <button class="btn ghost" id="rFill" style="${miss.length ? 'flex:none' : ''}" aria-label="Wanted list with picked quantities filled">${ICON('down')}${miss.length ? '' : 'Filled XML'}</button></div>`;
+   <div class="stack" style="margin-top:auto;gap:8px">
+    ${miss.length ? `<span class="lbl">Export missing part lists</span><div class="row2"><button class="btn pri" id="rXml">${ICON('down')}BL</button><button class="btn sec" id="rCsv">${ICON('down')}PAB</button></div>` : ''}
+    <button class="btn ghost" id="rFill">${ICON('down')}Export WL with quantities filled</button>
+    ${kept.map(l => `<button class="btn ghost" data-dl="${l.key}">${ICON('trash')}Delete list${kept.length > 1 ? ' · ' + E(l.name) : ''}</button>`).join('')}</div>`;
   const name = fileName(s.src.map(x => x.name).join('+'));
   const missing = () => Core.mergeItems(miss.map(([it]) => ({ type: it.type, id: it.id, color: it.color, qty: it.qty, ...(it.cond ? { cond: it.cond } : {}) })));
   if ($('#rXml')) $('#rXml').onclick = () => download(`missing-${name}.xml`, Core.wantedXml(missing()), 'application/xml');
@@ -1385,6 +1497,11 @@ function pageReport(f) {
     for (const it of its) if (it.src === k && it.st === 'picked') { const key = it.type + '|' + it.id + '|' + it.color; got.set(key, (got.get(key) || 0) + it.qty) }
     const base = l ? l.items : its.filter(it => it.src === k);
     download(`filled-${fileName(src.name)}.xml`, Core.wantedXml(base.map(i => { const key = i.type + '|' + i.id + '|' + i.color, g = Math.min(i.qty, got.get(key) || 0); got.set(key, (got.get(key) || 0) - g); return { type: i.type, id: i.id, color: i.color, qty: i.qty, filled: g } })), 'application/xml');
+  });
+  f.querySelectorAll('[data-dl]').forEach(b => b.onclick = () => {
+    const before = snap('lists', 'ui');
+    S.lists = S.lists.filter(l => l.key !== b.dataset.dl); S.ui.sel = S.ui.sel.filter(k => k !== b.dataset.dl);
+    save('lists', 'ui'); drawPage(); toast('List deleted', () => restore(before));
   });
   $('#rClose').onclick = () => {
     if (!s.done) return back();
@@ -1405,7 +1522,7 @@ function pageReports(f) {
 function pageExc(f) {
   f.innerHTML = head('Exceptions', S.exc.length ? `<button class="btn ghost" id="eClr" style="height:44px">Clear</button>` : '') + `<div class="list">${S.exc.map((x, k) => `
    <div class="mrow"><button data-o="${k}" style="flex:1;display:flex;align-items:center;gap:10px;text-align:left;min-height:44px"><span class="th">${img(x.t, x.id, x.c)}</span>
-    <span style="display:flex;flex-direction:column"><b>${E(x.id)}</b><span class="sm muted">${x.kind === 'unassigned' ? 'No bin' : x.kind === 'missing' ? 'Not found ' + E(x.note) : E(x.note)} · ${E(cname(x.c))}</span></span></button>
+    <span style="display:flex;flex-direction:column">${(([ti, no]) => `<b>${ti}</b><span class="sm muted">${sub(no, x.kind === 'unassigned' ? 'No bin' : x.kind === 'missing' ? 'Not found ' + E(x.note) : E(x.note), E(cname(x.c)))}</span>`)(label(x.t, x.id))}</span></button>
     <button class="ib" data-x="${k}" aria-label="Dismiss">${ICON('x')}</button></div>`).join('') || '<span class="muted">Nothing here</span>'}</div>`;
   f.querySelector('.list').onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
@@ -1413,7 +1530,11 @@ function pageExc(f) {
     else {
       const x = S.exc[+b.dataset.o];
       if (x.kind === 'missing' && x.note.startsWith('#')) open({ t: 'bin', tag: +x.note.slice(1), hl: x.t + '|' + x.id });
-      else { S.exc.splice(+b.dataset.o, 1); save('exc'); S.ui.page = null; S.ui.tab = 'scan'; startAssign({ t: x.t, id: x.id, c: x.c, from: 'exc' }) }
+      else {
+        // Mapping clears "no bin" and "not found"; an unknown color is only a note.
+        if (x.kind === 'color') { S.exc.splice(+b.dataset.o, 1); save('exc') }
+        startAssign({ t: x.t, id: x.id, c: x.c, from: 'exc' });
+      }
     }
   };
   if ($('#eClr')) $('#eClr').onclick = async () => { if (await confirmBox(`Clear ${S.exc.length} exceptions?`, 'Clear')) { S.exc = []; save('exc'); drawPage() } };
@@ -1467,11 +1588,14 @@ function drawData() {
      <button class="ib" style="border:0;background:none" data-del="${l.key}" aria-label="Remove ${E(l.name)}">${ICON('x')}</button>`}</div>`).join('')}</div>` : ''}
    ${running ? `<button class="btn pri" id="dResume">Resume pick</button>` : chosen.length ? `<button class="btn pri" id="dStart">Start pick · ${chosen.length}<span style="font-weight:600;opacity:.75;font-size:13px">~${mins(est)}</span></button>` : ''}
    <div class="list">
+    <button class="li" id="dCommon">${ICON('scan')}<span class="grow"><b>Map common parts</b></span>${ICON('next')}</button>
     <button class="li" data-pg="exc">${ICON('warn')}<span class="grow"><b>Exceptions</b></span>${S.exc.length ? `<span class="badge">${S.exc.length}</span>` : ''}${ICON('next')}</button>
     <button class="li" data-pg="slot">${ICON('swap')}<span class="grow"><b>Slotting</b></span>${ICON('next')}</button>
     <button class="li" data-pg="reports">${ICON('list')}<span class="grow"><b>Reports</b></span><span class="sm muted">${S.history.length || ''}</span>${ICON('next')}</button>
     <button class="li" data-pg="cat">${ICON('book')}<span class="grow"><b>Catalog</b></span><span class="sm muted">${S.catParts ? S.catParts.length.toLocaleString() : 'Not loaded'}</span>${ICON('next')}</button>
     <button class="li" data-pg="server">${ICON('sync')}<span class="grow"><b>Server</b></span><span class="sm muted">${hasServer() ? E(host()) : 'Off'}</span>${ICON('next')}</button>
+    <div class="li" style="padding-right:10px">${ICON('book')}<span class="grow"><b>Search shows</b></span>
+     <button class="chip ${S.cfg.duplo ? 'on' : ''}" data-flag="duplo" aria-pressed="${!!S.cfg.duplo}">Duplo</button><button class="chip ${S.cfg.decor ? 'on' : ''}" data-flag="decor" aria-pressed="${!!S.cfg.decor}">Decorated</button></div>
    </div>
    <div class="list"><span class="lbl">Backup · ${Object.keys(S.bins).length} bins</span><div class="row2"><button class="btn sec" id="dExp">Export</button><label class="btn ghost" style="flex:1;cursor:pointer;color:var(--ink)">Restore<input type="file" id="dImp" accept=".json,application/json" hidden></label></div></div>
   </div>`;
@@ -1480,12 +1604,21 @@ function drawData() {
   v.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { const before = snap('lists', 'ui'); S.lists = S.lists.filter(l => l.key !== b.dataset.del); save('lists'); drawData(); toast('List removed', () => restore(before)) });
   v.querySelectorAll('[data-send]').forEach(b => b.onclick = () => sendSheet(S.lists.find(l => l.key === b.dataset.send)));
   v.querySelectorAll('[data-pg]').forEach(b => b.onclick = () => open({ t: b.dataset.pg }));
+  v.querySelectorAll('[data-flag]').forEach(b => b.onclick = () => { S.cfg[b.dataset.flag] = !S.cfg[b.dataset.flag]; save('cfg'); drawData() });
+  $('#dCommon').onclick = mapCommon;
   if ($('#dStart')) $('#dStart').onclick = () => startPick([...sel]);
   if ($('#dResume')) $('#dResume').onclick = () => go('pick');
   $('#dExp').onclick = exportAll;
   if (hasServer()) { drawSync(); if (!sync.busy && now() - sync.at > 30000) pull() }
   if ((S.ui.fresh || []).length) setTimeout(offerMap, 0);
   $('#dImp').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) restoreAll(f) };
+}
+// The 200 plain parts found in the most sets (common-parts.xml, from make_parts.py).
+async function mapCommon() {
+  let items;
+  try { const r = await fetch('common-parts.xml'); if (!r.ok) throw 0; items = Core.parseWanted(await r.text()) }
+  catch (e) { return toast(navigator.onLine === false ? 'Offline' : 'Common parts did not load') }
+  if (!startMap(mapQueue([{ items }], false), 'common')) toast('All mapped');
 }
 const newKey = () => now().toString(36) + Math.random().toString(36).slice(2, 6);
 function addList(name, fmt, items, unmapped) {
@@ -1497,6 +1630,7 @@ function addList(name, fmt, items, unmapped) {
   S.ui.fresh = [...(S.ui.fresh || []), key];
   S.ui.sel = [...new Set([key, ...S.ui.sel])];
   save('lists', 'ui');
+  warmItems(items);
 }
 function readFile(file, asBuf, onp) {
   return new Promise((res, rej) => {
@@ -1581,8 +1715,8 @@ function cleanData(d) {
   o.catParts = Array.isArray(d.catParts) ? d.catParts.map(r => Array.isArray(r) && [Core.cleanItem({ type: r[0], id: r[1] }), str(r[2], 200)]).filter(r => r && r[0]).map(([c, n]) => [c.type, c.id, n]) : null;
   o.catColors = Array.isArray(d.catColors) ? d.catColors.map(r => Array.isArray(r) ? [Math.max(0, Math.round(+r[0]) || 0), str(r[1], 60), Core.hex6(r[2])] : null).filter(r => r && r[1]) : null;
   const c = d.cfg && typeof d.cfg === 'object' ? d.cfg : {};
-  o.cfg = { ...D.cfg, nextTag: Math.min(587, Math.max(0, Math.round(+c.nextTag) || D.cfg.nextTag)), labelMm: Math.min(180, Math.max(10, Math.round(+c.labelMm) || 50)),
-    count: Math.min(587, Math.max(1, Math.round(+c.count) || 1)), paper: c.paper === 'a4' ? 'a4' : 'letter', endpoint: str(c.endpoint, 500), token: str(c.token, 500) };
+  o.cfg = { ...D.cfg, nextTag: Math.min(587, Math.max(0, Math.round(+c.nextTag) || D.cfg.nextTag)), labelMm: Math.min(180, Math.max(10, Math.round(+c.labelMm) || 40)),
+    count: Math.min(587, Math.max(1, Math.round(+c.count) || 1)), paper: c.paper === 'a4' ? 'a4' : 'letter', endpoint: str(c.endpoint, 500), token: str(c.token, 500), duplo: c.duplo === true, decor: c.decor === true };
   o.ui = D.ui;
   o.outbox = []; o.sentRefs = {};
   return o;
@@ -1608,7 +1742,7 @@ async function restoreAll(file) {
 // Optional. A server lists what to pick (GET /lists) and gets what happened
 // (POST /results). The contract is in the README; the scanner knows nothing
 // about BrickLink or any other site.
-const sync = { busy: false, at: 0, err: '', p: null };
+const sync = { busy: false, at: 0, err: '', p: null, more: 0 };
 const hasServer = () => !!S.cfg.endpoint;
 const host = () => { try { return new URL(S.cfg.endpoint).host } catch (e) { return S.cfg.endpoint } };
 // Calls go to the server given (default: the connected one), so a reply or
@@ -1621,8 +1755,8 @@ async function api(path, body, ep = S.cfg.endpoint, tok = S.cfg.token) {
   try {
     r = await fetch(Core.apiUrl(ep, path), { method: body ? 'POST' : 'GET', headers: h, body: body ? JSON.stringify(body) : undefined,
       cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout ? AbortSignal.timeout(30000) : undefined });
-  } catch (e) { throw Object.assign(new Error(navigator.onLine === false ? 'Offline' : 'No reply'), { status: 0 }) }
-  if (r.status === 401 || r.status === 403) throw Object.assign(new Error('Token refused'), { status: r.status });
+  } catch (e) { throw Object.assign(new Error(navigator.onLine === false ? 'Offline' : 'No reply · check the address'), { status: 0 }) }
+  if (r.status === 401 || r.status === 403) throw Object.assign(new Error('Token refused · connect again with a new setup link'), { status: r.status });
   const t = await r.text();
   if (!r.ok) { let m = ''; try { m = String(JSON.parse(t).error || '') } catch (e) {} throw Object.assign(new Error(m ? m.slice(0, 200) : 'Server ' + r.status), { status: r.status }) }
   if (r.status === 204 || !t) return null;
@@ -1688,8 +1822,10 @@ async function pullNow() {
   sync.busy = true; sync.err = ''; drawSync();
   try {
     await pushOutbox().catch(e => { sync.err = 'Results: ' + e.message });
-    const got = Core.parseRemote(await api('/lists', null, ep, tok));
+    const reply = await api('/lists', null, ep, tok), got = Core.parseRemote(reply);
     if (S.cfg.endpoint !== ep) throw new Error('Server changed');  // disconnected or switched meanwhile: drop this reply
+    // Lists the server could not send yet (the BrickLink worker reads 18 orders a refresh).
+    sync.more = reply && !Array.isArray(reply) ? Math.max(0, Math.min(99999, Math.round(+reply.more) || 0)) : 0;
     // Just finished here: the server may not have caught up yet, so don't bring it back for a few minutes.
     for (const [r, t] of Object.entries(S.sentRefs)) if (now() - t > 10 * 60000) delete S.sentRefs[r];
     const recent = got.filter(g => !S.sentRefs[g.ref]);
@@ -1710,6 +1846,7 @@ async function pullNow() {
     save('lists', 'ui', 'sentRefs');
     sync.at = now();
     if (add.length && S.ui.tab !== 'data') toast(`${add.length} new from ${host()}`);
+    warmItems(add.flatMap(l => l.items));
   } catch (e) { if (S.cfg.endpoint === ep) { sync.err = e.message; sync.at = now() } }
   sync.busy = false;
   if (mode() === 'data') drawData(); else drawSync();
@@ -1717,7 +1854,7 @@ async function pullNow() {
 function drawSync() {
   const el = $('#dSync'); if (!el) return;
   const q = outboxNow().filter(x => x.to === S.cfg.endpoint).length;
-  el.innerHTML = `<span class="grow"><b>${E(host())}</b><span class="sm" style="color:${sync.err ? 'var(--warn)' : 'inherit'}">${sync.busy ? '…' : sync.err ? E(sync.err) : sync.at ? '<span class="muted">' + ago(sync.at) + '</span>' : ''}${q ? ` <span class="muted">· ${q} to send</span>` : ''}</span></span>
+  el.innerHTML = `<span class="grow"><b>${E(host())}</b><span class="sm" style="color:${sync.err ? 'var(--warn)' : 'inherit'}">${sync.busy ? '…' : sync.err ? E(sync.err) : sync.at ? '<span class="muted">' + ago(sync.at) + '</span>' : ''}${q ? ` <span class="muted">· ${q} to send</span>` : ''}${sync.more && !sync.busy && !sync.err ? ` <span class="muted">· ${sync.more} more, refresh again</span>` : ''}</span></span>
    <button class="ib" id="dPull" aria-label="Refresh" ${sync.busy ? 'disabled' : ''}>${ICON('sync')}</button>`;
   $('#dPull').onclick = () => pull();
 }
@@ -1728,7 +1865,10 @@ function pageServer(f) {
    <input id="sTok" type="password" placeholder="Token" value="${E(c.token)}" autocomplete="off" aria-label="Token">
    <div id="sMsg" class="sm" style="min-height:20px"></div>
    <div class="row2">${c.endpoint ? `<button class="btn ghost" id="sOff" style="flex:none">Disconnect</button>` : ''}<button class="btn pri" id="sOk">Connect</button></div>
-   <a class="li" href="https://github.com/iragm/brick-bin-scanner/blob/main/bricklink-worker/README.md" target="_blank" rel="noopener"><span class="grow"><b>BrickLink store orders</b><span class="sm muted">Setup, about 10 minutes</span></span>${ICON('ext')}</a>`;
+   <details class="card steps"><summary><b>BrickLink store orders</b></summary><ol>
+    <li>On <a href="https://www.bricklink.com/v2/api/register_consumer.page" target="_blank" rel="noopener">BrickLink's API page</a>, register an access token with IP <code>0.0.0.0</code> and mask <code>0.0.0.0</code>. Keep the page open.</li>
+    <li><a class="btn sec" href="${DEPLOY}" target="_blank" rel="noopener">Deploy to Cloudflare</a>It asks you to sign in to Cloudflare and GitHub (both free). Paste the four BrickLink values, make up a <code>SCANNER_PASSWORD</code>, press Deploy.</li>
+    <li>Open the worker's address on this phone, enter the password, tap <b>Open the scanner</b>.</li></ol></details>`;
   const msg = (t, bad) => { const m = $('#sMsg'); m.textContent = t; m.style.color = bad ? 'var(--warn)' : '' };
   $('#sOk').onclick = async () => {
     const url = $('#sUrl').value.trim().replace(/\/+$/, ''), tok = $('#sTok').value.trim();
@@ -1747,6 +1887,7 @@ function pageServer(f) {
     save('cfg', 'lists'); back(); toast('Disconnected', () => restore(before));
   };
 }
+const DEPLOY = 'https://deploy.workers.cloudflare.com/?url=https://github.com/iragm/brick-bin-scanner/tree/main/bricklink-worker';
 async function hashConnect() {
   if (framed) { if (/^#connect=/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search); return }
   let o;
@@ -1792,7 +1933,7 @@ function drawLabels() {
   }
   if (ids.length > 15) pv.insertAdjacentHTML('beforeend', `<figure><span style="width:${px + 12}px;height:${px + 12}px;border:1px dashed #3A424D;border-radius:3px;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:600">+${ids.length - 15}</span></figure>`);
   const set = (o) => { Object.assign(c, o); save('cfg'); drawLabels() };
-  $('#lMm').onchange = () => set({ labelMm: Math.max(10, Math.min(180, Math.round(+$('#lMm').value) || 50)) });
+  $('#lMm').onchange = () => set({ labelMm: Math.max(10, Math.min(180, Math.round(+$('#lMm').value) || 40)) });
   $('#lPaper').onchange = () => set({ paper: $('#lPaper').value });
   $('#lCnt').onchange = () => set({ count: Math.max(1, Math.min(587, Math.round(+$('#lCnt').value) || 1)), reprint: '' });
   $('#lDec').onclick = () => set({ count: Math.max(1, c.count - 1), reprint: '' });
@@ -1820,8 +1961,31 @@ function drawLabels() {
   };
 }
 
+// ---------------- one tab ----------------
+function elsewhere(onUse) {
+  const el = $('#elsewhere');
+  el.hidden = false;
+  $('#elseGo').onclick = () => { el.hidden = true; onUse() };
+}
+function retire() {
+  if (retired) return;
+  retired = true; dirty.clear(); clearTimeout(flushT); Cam.stop();
+  elsewhere(() => location.reload());
+}
+function takeLock() {
+  if (!navigator.locks) return Promise.resolve();
+  return new Promise(res => {
+    const hold = () => { res(); return new Promise(() => {}) };
+    navigator.locks.request('bin-scanner', { ifAvailable: true }, lock => {
+      if (lock) return hold();
+      elsewhere(() => navigator.locks.request('bin-scanner', { steal: true }, hold).catch(retire));
+    }).catch(retire);
+  });
+}
+
 // ---------------- start ----------------
 (async () => {
+  await takeLock();
   try {
     await DB.open();
     const d = DEF();
@@ -1840,10 +2004,11 @@ function drawLabels() {
   addEventListener('online', () => pull());
   if (hasServer()) pull();
   loadBuiltin();
+  setTimeout(warmBins, 3000);
   try { navigator.storage && navigator.storage.persist && navigator.storage.persist() } catch (e) {}
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
-window.__app = { S, draw, vis, layout, startPick, assign, remap, flush, pull, sync, pushOutbox };
+window.__app = { S, draw, vis, layout, startPick, assign, remap, flush, pull, sync, pushOutbox, mapHere, mapQueue, startMap, open, go, find };
 })();
 </script>
 </body></html>
