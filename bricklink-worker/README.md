@@ -1,6 +1,6 @@
 # BrickLink orders on the bin scanner
 
-This puts your BrickLink store's open orders on the [bin scanner](https://iragm.github.io/lego-bin-scanner/). Each order shows up as a list. Walk your shelves, pick, and press Finish. The order then drops off the list, and it can be set to PACKED on BrickLink.
+This puts your BrickLink store's open orders on the [bin scanner](https://iragm.github.io/brick-bin-scanner/). Each order shows up as a list. Walk your shelves, pick, and press Finish. The order then drops off the list, and it can be set to PACKED on BrickLink.
 
 It runs as a small Cloudflare Worker on your own free Cloudflare account. Your BrickLink keys stay there, never on the phone or with anyone else.
 
@@ -20,7 +20,7 @@ Treat these like your store password. With them, anyone can read and change your
 
 ## 2. Deploy
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/iragm/lego-bin-scanner/tree/main/bricklink-worker)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/iragm/brick-bin-scanner/tree/main/bricklink-worker)
 
 1. Press the button. Sign in to Cloudflare, and connect GitHub when asked.
 2. Paste the four BrickLink values into the boxes with the same names.

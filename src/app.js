@@ -1036,7 +1036,7 @@ function pageServer(f) {
    <input id="sTok" type="password" placeholder="Token" value="${E(c.token)}" autocomplete="off" aria-label="Token">
    <div id="sMsg" class="sm" style="min-height:20px"></div>
    <div class="row2">${c.endpoint ? `<button class="btn ghost" id="sOff" style="flex:none">Disconnect</button>` : ''}<button class="btn pri" id="sOk">Connect</button></div>
-   <a class="li" href="https://github.com/iragm/lego-bin-scanner/blob/main/bricklink-worker/README.md" target="_blank" rel="noopener"><span class="grow"><b>BrickLink store orders</b><span class="sm muted">Setup, about 10 minutes</span></span>${ICON('ext')}</a>`;
+   <a class="li" href="https://github.com/iragm/brick-bin-scanner/blob/main/bricklink-worker/README.md" target="_blank" rel="noopener"><span class="grow"><b>BrickLink store orders</b><span class="sm muted">Setup, about 10 minutes</span></span>${ICON('ext')}</a>`;
   const msg = (t, bad) => { const m = $('#sMsg'); m.textContent = t; m.style.color = bad ? 'var(--warn)' : '' };
   $('#sOk').onclick = async () => {
     const url = $('#sUrl').value.trim().replace(/\/+$/, ''), tok = $('#sTok').value.trim();

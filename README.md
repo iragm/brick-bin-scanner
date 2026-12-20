@@ -1,4 +1,4 @@
-# LEGO bin scanner
+# Brick bin scanner
 
 A web page for a phone that reads AprilTag labels on storage bins and shows what is in each bin. Load a BrickLink wanted list, or connect your BrickLink store's orders, walk the shelves, and tap each part as you pick it. Everything is kept on the device; nothing is uploaded.
 

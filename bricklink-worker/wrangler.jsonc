@@ -9,6 +9,6 @@
   "vars": {
     "ORDER_STATUSES": "PENDING,UPDATED,PROCESSING,READY,PAID",
     "MARK_PACKED": "no",
-    "SCANNER_URL": "https://iragm.github.io/lego-bin-scanner/"
+    "SCANNER_URL": "https://iragm.github.io/brick-bin-scanner/"
   }
 }

@@ -16,7 +16,7 @@
 
 const DEFAULTS = {
   ORDER_STATUSES: 'PENDING,UPDATED,PROCESSING,READY,PAID',
-  SCANNER_URL: 'https://iragm.github.io/lego-bin-scanner/',
+  SCANNER_URL: 'https://iragm.github.io/brick-bin-scanner/',
 };
 const TYPES = { PART: 'P', MINIFIG: 'M', SET: 'S', BOOK: 'B', GEAR: 'G', CATALOG: 'C', INSTRUCTION: 'I', ORIGINAL_BOX: 'O' };
 const MAX_ITEM_FETCHES = 40;   // Free Workers allow 50 outgoing requests per call
