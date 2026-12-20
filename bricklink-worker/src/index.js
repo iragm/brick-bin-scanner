@@ -77,7 +77,7 @@ async function bl(env, method, path, query, body) {
   if (code >= 200 && code < 300) return j.data;
   const detail = [j && j.meta && j.meta.message, j && j.meta && j.meta.description].filter(Boolean).join(': ');
   if (code === 401) throw new BLError(401, `BrickLink refused the keys (${detail}). Check the four BrickLink values, and that the access token was made with IP address 0.0.0.0 and mask 0.0.0.0.`);
-  if (code === 429 || /too_?many|limit/i.test(detail)) throw new BLError(429, `BrickLink's limit of 5,000 calls a day is used up (${detail || code}). Try again tomorrow.`);
+  if (code === 429 || /too_?many/i.test(detail)) throw new BLError(429, `BrickLink's limit of 5,000 calls a day is used up (${detail || code}). Try again tomorrow.`);
   if (code === 403) throw new BLError(403, `BrickLink said no (${detail}). The API needs a BrickLink store account.`);
   throw new BLError(code, `BrickLink error ${code}${detail ? ': ' + detail : ''}`);
 }
@@ -152,7 +152,7 @@ async function lists(env) {
       const items = toItems(await bl(env, 'GET', `/orders/${encodeURIComponent(o.order_id)}/items`));
       cached[k] = { sig: sig(o), items };
       await kv(env).put('items:' + o.order_id, JSON.stringify(cached[k]), { expirationTtl: 30 * DAY });
-    } catch (e) { failed++; cached[k] = null }
+    } catch (e) { if (e.code === 429) throw e; failed++; cached[k] = null }  // out of calls: say so
   });
   const out = [];
   orders.forEach((o, k) => {

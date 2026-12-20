@@ -290,7 +290,9 @@ const Cam = {
     $('#camMsg').hidden = true;
     vid.srcObject = this.stream;
     try { await vid.play() } catch (e) {}
+    if (!this.stream) return;  // stopped meanwhile
     try { this.lock = await navigator.wakeLock?.request('screen') } catch (e) {}
+    if (!this.stream) { try { this.lock?.release() } catch (e) {} return }
     const tr = this.stream.getVideoTracks()[0], cap = tr.getCapabilities?.() || {};
     $('#torch').hidden = !cap.torch;
     this.loop();
@@ -545,7 +547,8 @@ function mapHere(tag) {
   remap(); buzz();
   it.force = false;
   flash = { tag, until: now() + 1000 };
-  setTimeout(() => { ver++; layout() }, 1000);
+  const fl = flash;
+  setTimeout(() => { if (flash === fl) flash = null; ver++; layout() }, 1000);
   // "Only this color" leaves the part's other colors in the list to map next.
   if (!unmappedCs(it).length) { a.i++; a.one = false }
   const more = mapNext();
@@ -756,10 +759,10 @@ function pageBin(f, p) {
   f.querySelector('#bparts').onclick = e => {
     const t = e.target.closest('button'); if (!t) return;
     const bin = S.bins[tag];
-    const before = snap('bins', 'session');
+    const before = snap('bins', 'session', 'exc');
     const done = (msg) => { bin.parts = bin.parts.filter(x => x.c === 'all' || x.c.length); relook(); remap(); save('bins'); drawPage(); if (msg) toast(msg, () => restore(before)) };
     if (t.dataset.rm != null) { const pt = bin.parts.splice(+t.dataset.rm, 1)[0]; done(`${pt.id} removed`) }
-    else if (t.dataset.all != null) { bin.parts[+t.dataset.all].c = 'all'; done() }
+    else if (t.dataset.all != null) { const pt = bin.parts[+t.dataset.all]; const moved = assign(tag, pt.t, pt.id, 'all'); done(moved.length ? `Moved from #${moved.join(', #')}` : '') }
     else if (t.dataset.rmc) { const [k, c] = t.dataset.rmc.split(':').map(Number); const pt = bin.parts[k]; pt.c = pt.c.filter(x => x !== c); done(`${cname(c)} removed`) }
     else if (t.dataset.some != null || t.dataset.addc != null) colorPicker(tag, +(t.dataset.some ?? t.dataset.addc));
   };
@@ -771,6 +774,7 @@ function pageBin(f, p) {
   // Drag a part by its handle to reorder. The first part is the one a far-away tag shows.
   f.querySelector('#bparts').onpointerdown = e => {
     const g = e.target.closest('[data-grip]'); if (!g) return;
+    document.activeElement?.blur();  // saves a name being typed before the page redraws
     e.preventDefault();
     const list = f.querySelector('#bparts'), rows = [...list.children], from = +g.dataset.grip, row = rows[from];
     const box = rows.map(r => r.getBoundingClientRect()), y0 = e.clientY, step = box[from].height + 6;
@@ -1156,6 +1160,7 @@ function queueResults(s) {
 }
 let pushing = null;
 function pushOutbox() {
+  if (retired) return Promise.resolve();
   if (pushing) return pushing;
   const run = async () => {
     await null; // never finish synchronously, or the lock below is never released
@@ -1186,7 +1191,7 @@ function sentState(s) {
   return hasServer() ? 'Queued · retries' : 'Queued · no server';
 }
 function pull() {
-  if (!hasServer()) return Promise.resolve();
+  if (!hasServer() || retired) return Promise.resolve();
   if (sync.p) return sync.p;
   sync.p = pullNow().finally(() => { sync.p = null });
   return sync.p;
@@ -1344,7 +1349,7 @@ function elsewhere(onUse) {
 function retire() {
   if (retired) return;
   retired = true; dirty.clear(); clearTimeout(flushT); Cam.stop();
-  elsewhere(() => location.reload());
+  elsewhere(() => navigator.locks.request('bin-scanner', { steal: true }, () => { location.reload(); return new Promise(() => {}) }).catch(() => location.reload()));
 }
 function takeLock() {
   if (!navigator.locks) return Promise.resolve();
@@ -1374,7 +1379,7 @@ function takeLock() {
   await hashImport();
   draw();
   if (/^#connect=/.test(location.hash)) hashConnect(); else offerMap();
-  addEventListener('hashchange', async () => { await hashImport(); draw(); if (/^#connect=/.test(location.hash)) hashConnect(); else offerMap() });
+  addEventListener('hashchange', async () => { if (retired) return; await hashImport(); draw(); if (/^#connect=/.test(location.hash)) hashConnect(); else offerMap() });
   addEventListener('online', () => pull());
   if (hasServer()) pull();
   loadBuiltin();

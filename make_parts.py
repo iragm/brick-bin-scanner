@@ -27,7 +27,7 @@ c = sqlite3.connect(db)
 cat = dict(c.execute("select part_num, part_cat_id from parts"))
 names = dict(c.execute("select part_num, name from parts"))
 printed = {r[0] for r in c.execute("select child_part_num from part_relationships where rel_type in ('P', 'T')")}
-DUPLO_CATS, STICKERS = (4, 57), 58
+DUPLO_CATS, STICKERS = (4,), 58  # Duplo, Quatro and Primo
 sets = dict(c.execute("select part_num, num_sets from part_stats"))
 def info(rb):
     return flags(rb) + 4 * min(15, (sets.get(rb, 0) + 1).bit_length() - 1)

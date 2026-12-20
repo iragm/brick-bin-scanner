@@ -5,7 +5,7 @@ const C = 'bin-scanner-v1', IMG = 'bin-scanner-img-v1';
 let trimming = false, puts = 0;
 async function trim(c) {
   if (trimming || ++puts % 50) return; trimming = true;
-  try { const keys = await c.keys(); if (keys.length > 3000) for (const k of keys.slice(0, keys.length - 2500)) await c.delete(k) } finally { trimming = false }
+  try { const keys = await c.keys(); if (keys.length > 1200) for (const k of keys.slice(0, keys.length - 1000)) await c.delete(k) } finally { trimming = false }
 }
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(C).then(c => c.addAll(['./', 'manifest.webmanifest', 'icon.svg', 'parts.json.gz', 'common-parts.xml']).catch(() => {}))) });
 self.addEventListener('activate', e => e.waitUntil((async () => {
