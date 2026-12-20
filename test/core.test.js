@@ -66,5 +66,33 @@ const C = require('../src/core.js');
   assert.deepStrictEqual(C.parseIds('5, 12-14'), [5, 12, 13, 14]);
   fs.writeFileSync('/tmp/labels50.pdf', p.pdf);
   fs.writeFileSync('/tmp/labels40.pdf', C.labelPdf(C.parseIds('27-60'), tags, 40).pdf);
+  // server contract
+  assert.strictEqual(C.apiUrl('https://x.example/api/', '/lists'), 'https://x.example/api/lists');
+  assert.strictEqual(C.apiUrl('http://localhost:8787', '/lists'), 'http://localhost:8787/lists');
+  assert.throws(() => C.apiUrl('http://x.example', '/lists'));
+  assert.throws(() => C.apiUrl('', '/lists'));
+  const rl = C.parseRemote({ v: 1, lists: [
+    { ref: 'order-1', name: 'Order 1', items: [{ type: 'P', id: '3001', color: 5, qty: 2 }, { id: '3001', color: 5, qty: 1 }, { id: '' }] },
+    { ref: 'order-1', name: 'dup', items: [{ id: '1' }] },
+    { name: 'no ref', items: [{ id: '1' }] },
+    { ref: 7, items: [{ type: 'part', id: ' 3062b ', color: '12', qty: '0' }] },
+    { ref: 'empty', items: [] },
+  ] });
+  assert.deepStrictEqual(rl, [
+    { ref: 'order-1', name: 'Order 1', items: [{ type: 'P', id: '3001', color: 5, qty: 3 }] },
+    { ref: '7', name: '7', items: [{ type: 'P', id: '3062b', color: 12, qty: 1 }] },
+  ]);
+  assert.deepStrictEqual(C.parseRemote([]), []);
+  assert.throws(() => C.parseRemote({ error: 'x' }));
+  const sess = { at: 0, done: 60000, src: [{ ref: 'a', name: 'A' }, { ref: null, name: 'file' }], items: [
+    { src: 0, type: 'P', id: '3001', color: 5, qty: 2, st: 'picked', bin: 30 },
+    { src: 0, type: 'P', id: '3002', color: 0, qty: 1, st: 'missing', bin: null },
+    { src: 1, type: 'P', id: '9', color: 0, qty: 1, st: 'picked', bin: 31 }] };
+  assert.deepStrictEqual(C.resultsBody(sess, 0), { v: 1, ref: 'a', name: 'A', started: '1970-01-01T00:00:00.000Z', finished: '1970-01-01T00:01:00.000Z',
+    items: [{ type: 'P', id: '3001', color: 5, qty: 2, status: 'picked', bin: 30 }, { type: 'P', id: '3002', color: 0, qty: 1, status: 'missing', bin: null }] });
+  assert.deepStrictEqual(C.parseConnect('#connect=' + encodeURIComponent('https://w.example/') + '&token=a%20b'), { endpoint: 'https://w.example', token: 'a b' });
+  assert.strictEqual(C.parseConnect('#import=abc'), null);
+  assert.throws(() => C.parseConnect('#connect=' + encodeURIComponent('http://evil.example')));
+
   console.log('core ok', p.perPage, 'per page at 50 mm');
 })().catch(e => { console.error(e); process.exit(1) });

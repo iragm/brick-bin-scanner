@@ -317,7 +317,56 @@ function parseIds(s, max = 586) {
   return out;
 }
 
+// ---------- server (README: "Connect a server") ----------
+const API_VERSION = 1;
+const ITEM_TYPES = /^[PMSGBCIO]$/;
+// Base URL plus path. https only, except on this computer for testing.
+function apiUrl(base, path) {
+  const b = String(base || '').trim().replace(/\/+$/, '');
+  if (!/^https:\/\/[^/]/i.test(b) && !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(b)) throw new Error('Needs https://');
+  return b + path;
+}
+// GET /lists reply -> [{ref, name, items}]. Bad entries are skipped, not fatal.
+function parseRemote(o) {
+  const arr = Array.isArray(o) ? o : o && Array.isArray(o.lists) ? o.lists : null;
+  if (!arr) throw new Error('No lists in reply');
+  const out = [], seen = new Set();
+  for (const l of arr) {
+    if (!l || l.ref == null || String(l.ref).trim() === '') continue;
+    const ref = String(l.ref).trim().slice(0, 200);
+    if (seen.has(ref)) continue;
+    const items = mergeItems((Array.isArray(l.items) ? l.items : []).map(i => {
+      const t = String((i && i.type) || 'P').toUpperCase();
+      return { type: ITEM_TYPES.test(t) ? t : 'P', id: String((i && i.id) ?? '').trim().slice(0, 60),
+        color: Math.max(0, Math.round(+(i && i.color) || 0)), qty: Math.max(1, Math.round(+(i && i.qty) || 1)) };
+    }).filter(i => i.id));
+    if (!items.length) continue;
+    seen.add(ref);
+    out.push({ ref, name: String(l.name || ref).trim().slice(0, 120) || ref, items });
+  }
+  return out;
+}
+// POST /results body for source list k of a finished pick.
+function resultsBody(session, k) {
+  const src = session.src[k];
+  return {
+    v: API_VERSION, ref: src.ref, name: src.name,
+    started: new Date(session.at).toISOString(), finished: new Date(session.done || Date.now()).toISOString(),
+    items: session.items.filter(it => it.src === k).map(it => ({ type: it.type, id: it.id, color: it.color, qty: it.qty,
+      status: it.st === 'picked' ? 'picked' : 'missing', bin: it.bin ?? null })),
+  };
+}
+// #connect=<url>&token=<token> from a server's setup link.
+function parseConnect(hash) {
+  const m = String(hash || '').match(/^#connect=([^&]+)(?:&token=([^&]*))?/);
+  if (!m) return null;
+  const endpoint = decodeURIComponent(m[1]), token = m[2] ? decodeURIComponent(m[2]) : '';
+  apiUrl(endpoint, '');
+  return { endpoint: endpoint.trim().replace(/\/+$/, ''), token };
+}
+
 return { COLORS, LDRAW_TO_BL, BL_TO_LDRAW, BUILTIN_COLORS, tokens, indexPart, search, csvRows, parseCatalog, parseWanted, wantedXml,
-  mergeItems, zipDecrypt, unzip, parseLdraw, parseIo, pack, unpack, labelPdf, parseIds, esc };
+  mergeItems, zipDecrypt, unzip, parseLdraw, parseIo, pack, unpack, labelPdf, parseIds, esc,
+  API_VERSION, apiUrl, parseRemote, resultsBody, parseConnect };
 })();
 if (typeof module !== 'undefined') module.exports = Core;

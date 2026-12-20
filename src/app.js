@@ -24,9 +24,9 @@ const DB = {
     return new Promise((res, rej) => { const t = this.db.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = res; t.onerror = () => rej(t.error) });
   },
 };
-const KEYS = ['cfg', 'bins', 'lists', 'session', 'stats', 'exc', 'history', 'ui', 'catParts', 'catColors'];
-const DEF = () => ({ cfg: { nextTag: 27, labelMm: 50, count: 1, paper: 'letter' }, bins: {}, lists: [], session: null, stats: {},
-  exc: [], history: [], ui: { tab: 'scan', page: null, assign: null, sel: [] }, catParts: null, catColors: null });
+const KEYS = ['cfg', 'bins', 'lists', 'session', 'stats', 'exc', 'history', 'ui', 'catParts', 'catColors', 'outbox'];
+const DEF = () => ({ cfg: { nextTag: 27, labelMm: 50, count: 1, paper: 'letter', endpoint: '', token: '' }, bins: {}, lists: [], session: null, stats: {},
+  exc: [], history: [], ui: { tab: 'scan', page: null, assign: null, sel: [] }, catParts: null, catColors: null, outbox: [] });
 let S = DEF();
 const dirty = new Set();
 let flushT = 0;
@@ -469,7 +469,7 @@ function startPick(keys) {
   const items = [];
   lists.forEach((l, src) => { for (const i of l.items) items.push({ type: i.type, id: i.id, color: i.color, qty: i.qty, src, st: 'open', bin: binFor(i.type, i.id, i.color) }) });
   items.sort((a, b) => (a.bin ?? 1e9) - (b.bin ?? 1e9));
-  S.session = { at: now(), last: now(), active: 0, src: lists.map(l => ({ key: l.key, name: l.name })), items, est: 0, choice: {} };
+  S.session = { at: now(), last: now(), active: 0, src: lists.map(l => ({ key: l.key, name: l.name, ref: l.ref ?? null })), items, est: 0, choice: {} };
   S.session.est = estimate(items);
   seenSince.clear();
   save('session'); go('pick');
@@ -530,7 +530,7 @@ async function finish() {
     else if (it.st === 'missing') addExc('missing', { t: it.type, id: it.id, c: it.color }, '#' + it.bin);
   }
   s.done = now();
-  save('session'); open({ t: 'report' });
+  save('session'); queueResults(s); open({ t: 'report' });
 }
 function binList(tag) {
   const its = binItems(tag).filter(([it]) => it.st === 'open');
@@ -547,7 +547,7 @@ function binList(tag) {
 function drawPage() {
   const p = S.ui.page, f = $('#full');
   f.scrollTop = 0;
-  ({ bin: pageBin, report: pageReport, unassigned: pageUnassigned, exc: pageExc, slot: pageSlot, cat: pageCat, reports: pageReports })[p.t](f, p);
+  ({ bin: pageBin, report: pageReport, unassigned: pageUnassigned, exc: pageExc, slot: pageSlot, cat: pageCat, reports: pageReports, server: pageServer })[p.t](f, p);
 }
 const head = (title, extra = '') => `<div class="hd"><button class="ib" data-back aria-label="Back">${ICON('back')}</button><h1>${title}</h1>${extra}</div>`;
 $('#full').addEventListener('click', e => { if (e.target.closest('[data-back]')) back() });
@@ -660,6 +660,7 @@ function pageReport(f) {
     <div class="mrow"><span class="th" style="width:36px;height:36px">${img(it.type, it.id, it.color)}</span>
      <a href="https://www.bricklink.com/v2/catalog/catalogitem.page?${it.type}=${encodeURIComponent(it.id)}${it.color ? '&C=' + it.color : ''}#T=P" target="_blank" rel="noopener" style="display:flex;flex-direction:column;flex:1;color:inherit;text-decoration:none"><b style="font-size:13px">${E(it.id)} <span class="muted" style="font-weight:500">×${it.qty}</span></b><span class="sm muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${E(cname(it.color))}</span></a>
 </div>`).join('')}</div>` : ''}
+   ${s.src.some(x => x.ref != null) ? `<div class="sm muted" id="rSync" style="display:flex;align-items:center;gap:6px">${ICON('sync')}${sentState(s)}</div>` : ''}
    <div class="row2" style="margin-top:auto">${miss.length ? `<button class="btn pri" id="rXml">XML · ${miss.length}</button><button class="btn sec" id="rCsv">CSV · ${miss.length}</button>` : ''}
     <button class="btn ghost" id="rFill" style="${miss.length ? 'flex:none' : ''}" aria-label="Wanted list with picked quantities filled">${ICON('down')}${miss.length ? '' : 'Filled XML'}</button></div>`;
   const name = fileName(s.src.map(x => x.name).join('+'));
@@ -743,19 +744,21 @@ function drawData() {
   const est = estimate(chosen.flatMap(l => l.items.map(i => ({ bin: binFor(i.type, i.id, i.color) }))));
   const running = S.session && !S.session.done;
   v.innerHTML = `<div class="stack">
+   ${hasServer() ? `<div class="li" id="dSync"></div>` : ''}
    <label class="drop">${ICON('down')}<span>Open .xml / .io</span><input type="file" id="dFile" accept=".xml,.io,application/xml,text/xml" multiple></label>
    ${prog ? `<div class="card" style="padding:12px;display:flex;flex-direction:column;gap:8px"><div style="display:flex"><b style="flex:1">${E(prog.name)}</b><span class="muted">${Math.round(prog.p * 100)}%</span></div><span class="bar6"><i style="width:${prog.p * 100}%"></i></span></div>` : ''}
    ${S.lists.length ? `<div class="list"><span class="lbl">Lists</span>${S.lists.map(l => `
     <div class="li" style="padding-left:0"><label style="display:flex;align-items:center;gap:12px;flex:1;min-height:52px;padding-left:14px;cursor:pointer"><input type="checkbox" data-sel="${l.key}" ${sel.has(l.key) ? 'checked' : ''}>
      <span class="grow"><b>${E(l.name)}</b><span class="sm muted">${l.items.length} lots · ${ago(l.at)}${l.unmapped && l.unmapped.length ? ' · ' + l.unmapped.length + ' unknown colors' : ''}</span></span></label>
-     <button class="ib" style="border:0;background:none" data-send="${l.key}" aria-label="Phone link">${ICON('phone')}</button>
-     <button class="ib" style="border:0;background:none" data-del="${l.key}" aria-label="Remove ${E(l.name)}">${ICON('x')}</button></div>`).join('')}</div>` : ''}
+     ${l.fmt === 'server' ? `<span class="ib muted" style="border:0;background:none" aria-label="From server">${ICON('sync')}</span>` : `<button class="ib" style="border:0;background:none" data-send="${l.key}" aria-label="Phone link">${ICON('phone')}</button>
+     <button class="ib" style="border:0;background:none" data-del="${l.key}" aria-label="Remove ${E(l.name)}">${ICON('x')}</button>`}</div>`).join('')}</div>` : ''}
    ${running ? `<button class="btn pri" id="dResume">Resume pick</button>` : chosen.length ? `<button class="btn pri" id="dStart">Start pick · ${chosen.length}<span style="font-weight:600;opacity:.75;font-size:13px">~${mins(est)}</span></button>` : ''}
    <div class="list">
     <button class="li" data-pg="exc">${ICON('warn')}<span class="grow"><b>Exceptions</b></span>${S.exc.length ? `<span class="badge">${S.exc.length}</span>` : ''}${ICON('next')}</button>
     <button class="li" data-pg="slot">${ICON('swap')}<span class="grow"><b>Slotting</b></span>${ICON('next')}</button>
     <button class="li" data-pg="reports">${ICON('list')}<span class="grow"><b>Reports</b></span><span class="sm muted">${S.history.length || ''}</span>${ICON('next')}</button>
     <button class="li" data-pg="cat">${ICON('book')}<span class="grow"><b>Catalog</b></span><span class="sm muted">${S.catParts ? S.catParts.length.toLocaleString() : 'Not loaded'}</span>${ICON('next')}</button>
+    <button class="li" data-pg="server">${ICON('sync')}<span class="grow"><b>Server</b></span><span class="sm muted">${hasServer() ? E(host()) : 'Off'}</span>${ICON('next')}</button>
    </div>
    <div class="list"><span class="lbl">Backup · ${Object.keys(S.bins).length} bins</span><div class="row2"><button class="btn sec" id="dExp">Export</button><label class="btn ghost" style="flex:1;cursor:pointer;color:var(--ink)">Restore<input type="file" id="dImp" accept=".json,application/json" hidden></label></div></div>
   </div>`;
@@ -767,10 +770,12 @@ function drawData() {
   if ($('#dStart')) $('#dStart').onclick = () => startPick([...sel]);
   if ($('#dResume')) $('#dResume').onclick = () => go('pick');
   $('#dExp').onclick = exportAll;
+  if (hasServer()) { drawSync(); if (!sync.busy && now() - sync.at > 30000) pull() }
   $('#dImp').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) restoreAll(f) };
 }
+const newKey = () => now().toString(36) + Math.random().toString(36).slice(2, 6);
 function addList(name, fmt, items, unmapped) {
-  const key = now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const key = newKey();
   S.lists.unshift({ key, name, fmt, at: now(), items, unmapped: unmapped || [] });
   S.ui.sel = [...new Set([key, ...S.ui.sel])];
   for (const i of items) if (i.ldraw != null) addExc('color', { t: i.type, id: i.id, c: 0 }, 'LDraw color ' + i.ldraw);
@@ -839,6 +844,132 @@ async function restoreAll(file) {
   const d = DEF();
   for (const k of KEYS) { S[k] = o.data[k] ?? d[k]; dirty.add(k) }
   await flush(); loadCatalog(); relook(); draw(); toast('Restored');
+}
+
+
+// ---------------- server ----------------
+// Optional. A server lists what to pick (GET /lists) and gets what happened
+// (POST /results). The contract is in the README; the scanner knows nothing
+// about BrickLink or any other site.
+const sync = { busy: false, at: 0, err: '' };
+const hasServer = () => !!S.cfg.endpoint;
+const host = () => { try { return new URL(S.cfg.endpoint).host } catch (e) { return S.cfg.endpoint } };
+async function api(path, body) {
+  const h = { Accept: 'application/json' };
+  if (S.cfg.token) h.Authorization = 'Bearer ' + S.cfg.token;
+  if (body) h['Content-Type'] = 'application/json';
+  let r;
+  try {
+    r = await fetch(Core.apiUrl(S.cfg.endpoint, path), { method: body ? 'POST' : 'GET', headers: h, body: body ? JSON.stringify(body) : undefined,
+      cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout ? AbortSignal.timeout(20000) : undefined });
+  } catch (e) { throw new Error(navigator.onLine === false ? 'Offline' : 'No reply') }
+  if (r.status === 401 || r.status === 403) throw new Error('Token refused');
+  if (!r.ok) throw new Error('Server ' + r.status);
+  if (r.status === 204) return null;
+  const t = await r.text();
+  try { return t ? JSON.parse(t) : null } catch (e) { throw new Error('Reply is not JSON') }
+}
+function queueResults(s) {
+  s.src.forEach((src, k) => {
+    if (src.ref == null) return;
+    S.outbox = S.outbox.filter(b => b.ref !== src.ref);
+    S.outbox.push(Core.resultsBody(s, k));
+    src.sent = false;
+  });
+  save('outbox', 'session');
+  if (hasServer()) pushOutbox().then(() => {}, () => {});
+}
+let pushing = null;
+function pushOutbox() {
+  if (pushing) return pushing;
+  const run = async () => {
+    await null; // never finish synchronously, or the lock below is never released
+    try {
+      while (S.outbox.length && hasServer()) {
+        const b = S.outbox[0];
+        await api('/results', b);
+        S.outbox.shift();
+        for (const s of [S.session, ...S.history]) if (s) for (const x of s.src) if (x.ref === b.ref && s.done && Date.parse(b.finished) === s.done) x.sent = true;
+        save('outbox', 'session', 'history');
+      }
+    } finally { drawSync(); const r = $('#rSync'); if (r && S.session) r.innerHTML = ICON('sync') + sentState(S.session) }
+  };
+  pushing = run().finally(() => { pushing = null });
+  return pushing;
+}
+function sentState(s) {
+  const refs = s.src.filter(x => x.ref != null);
+  if (refs.every(x => x.sent)) return 'Sent';
+  if (!s.done) return 'Sends on finish';
+  return hasServer() ? 'Queued · retries' : 'Queued · no server';
+}
+async function pull() {
+  if (!hasServer() || sync.busy) return;
+  sync.busy = true; sync.err = ''; drawSync();
+  try {
+    await pushOutbox().catch(e => { sync.err = 'Results: ' + e.message });
+    const got = Core.parseRemote(await api('/lists'));
+    // Lists the server no longer sends go away, unless a pick is using them.
+    const keep = new Set(S.session && !S.session.done ? S.session.src.map(x => x.key) : []);
+    const refs = new Set(got.map(g => g.ref));
+    const old = new Map(S.lists.filter(l => l.fmt === 'server').map(l => [l.ref, l]));
+    S.lists = S.lists.filter(l => l.fmt !== 'server' || refs.has(l.ref) || keep.has(l.key));
+    const add = [];
+    for (const g of got) {
+      const o = old.get(g.ref);
+      if (o) { if (!keep.has(o.key)) { o.items = g.items; o.name = g.name } }
+      else add.push({ key: newKey(), name: g.name, fmt: 'server', ref: g.ref, at: now(), items: g.items, unmapped: [] });
+    }
+    S.lists.unshift(...add);
+    S.ui.sel = [...new Set([...add.map(l => l.key), ...S.ui.sel])].filter(k => S.lists.some(l => l.key === k));
+    save('lists', 'ui');
+    sync.at = now();
+    if (add.length && S.ui.tab !== 'data') toast(`${add.length} new from ${host()}`);
+  } catch (e) { sync.err = e.message; sync.at = now() }
+  sync.busy = false;
+  if (mode() === 'data') drawData(); else drawSync();
+}
+function drawSync() {
+  const el = $('#dSync'); if (!el) return;
+  const q = S.outbox.length;
+  el.innerHTML = `<span class="grow"><b>${E(host())}</b><span class="sm" style="color:${sync.err ? 'var(--warn)' : 'inherit'}">${sync.busy ? '…' : sync.err ? E(sync.err) : sync.at ? '<span class="muted">' + ago(sync.at) + '</span>' : ''}${q ? ` <span class="muted">· ${q} to send</span>` : ''}</span></span>
+   <button class="ib" id="dPull" aria-label="Refresh" ${sync.busy ? 'disabled' : ''}>${ICON('sync')}</button>`;
+  $('#dPull').onclick = () => pull();
+}
+function pageServer(f) {
+  const c = S.cfg;
+  f.innerHTML = head('Server') + `
+   <input id="sUrl" type="url" inputmode="url" placeholder="https://" value="${E(c.endpoint)}" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Server address">
+   <input id="sTok" type="password" placeholder="Token" value="${E(c.token)}" autocomplete="off" aria-label="Token">
+   <div id="sMsg" class="sm" style="min-height:20px"></div>
+   <div class="row2">${c.endpoint ? `<button class="btn ghost" id="sOff" style="flex:none">Disconnect</button>` : ''}<button class="btn pri" id="sOk">Connect</button></div>`;
+  const msg = (t, bad) => { const m = $('#sMsg'); m.textContent = t; m.style.color = bad ? 'var(--warn)' : '' };
+  $('#sOk').onclick = async () => {
+    const url = $('#sUrl').value.trim().replace(/\/+$/, ''), tok = $('#sTok').value.trim();
+    try { Core.apiUrl(url, '') } catch (e) { return msg(e.message, 1) }
+    const before = { endpoint: c.endpoint, token: c.token };
+    c.endpoint = url; c.token = tok; save('cfg');
+    msg('…'); sync.at = 0; await pull();
+    if (sync.err) { msg(sync.err, 1); Object.assign(c, before); save('cfg'); return }
+    toast(`Connected · ${S.lists.filter(l => l.fmt === 'server').length} lists`); back();
+  };
+  if ($('#sOff')) $('#sOff').onclick = () => {
+    const before = snap('cfg', 'lists', 'ui');
+    c.endpoint = ''; c.token = '';
+    const keep = new Set(S.session && !S.session.done ? S.session.src.map(x => x.key) : []);
+    S.lists = S.lists.filter(l => l.fmt !== 'server' || keep.has(l.key));
+    save('cfg', 'lists'); back(); toast('Disconnected', () => restore(before));
+  };
+}
+async function hashConnect() {
+  let o;
+  try { o = Core.parseConnect(location.hash) } catch (e) { history.replaceState(null, '', location.pathname + location.search); return toast('Setup link needs https://') }
+  if (!o) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  let h = o.endpoint; try { h = new URL(o.endpoint).host } catch (e) {}
+  if (!await confirmBox(`Connect to ${h}?`, 'Connect', false)) return;
+  Object.assign(S.cfg, o); save('cfg'); sync.at = 0;
+  S.ui.tab = 'data'; S.ui.page = null; save('ui'); draw();
 }
 
 // ---------------- labels tab ----------------
@@ -910,13 +1041,16 @@ function drawLabels() {
     S.cfg = { ...d.cfg, ...S.cfg }; S.ui = { ...d.ui, ...S.ui };
   } catch (e) { console.error(e); toast('Storage unavailable: changes will not be kept') }
   loadCatalog(); relook(); remap();
-  if (S.ui.page && !['bin', 'report', 'unassigned', 'exc', 'slot', 'cat', 'reports'].includes(S.ui.page.t)) S.ui.page = null;
+  if (S.ui.page && !['bin', 'report', 'unassigned', 'exc', 'slot', 'cat', 'reports', 'server'].includes(S.ui.page.t)) S.ui.page = null;
   if (S.ui.page && ['report', 'unassigned'].includes(S.ui.page.t) && !S.session) S.ui.page = null;
   if (S.session && !S.session.done) { S.session.last = now(); if (!S.ui.page && !S.ui.assign) S.ui.tab = 'pick' }
   await hashImport();
   draw();
-  addEventListener('hashchange', async () => { await hashImport(); draw() });
+  hashConnect();
+  addEventListener('hashchange', async () => { await hashImport(); draw(); hashConnect() });
+  addEventListener('online', () => pull());
+  if (hasServer()) pull();
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
-window.__app = { S, draw, vis, layout, startPick, assign, remap, flush };
+window.__app = { S, draw, vis, layout, startPick, assign, remap, flush, pull, sync, pushOutbox };
 })();
