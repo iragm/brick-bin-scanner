@@ -1,0 +1,14 @@
+{
+  // BrickLink orders for the LEGO bin scanner. See README.md.
+  "name": "bricklink-bin-scanner",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  // Finished orders, cached order items and recent picks. Created on deploy.
+  "kv_namespaces": [{ "binding": "STATE" }],
+  "vars": {
+    "ORDER_STATUSES": "PENDING,UPDATED,PROCESSING,READY,PAID",
+    "MARK_PACKED": "no",
+    "SCANNER_URL": "https://iragm.github.io/lego-bin-scanner/"
+  }
+}

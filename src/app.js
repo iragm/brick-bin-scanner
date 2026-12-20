@@ -43,16 +43,32 @@ addEventListener('pagehide', flush);
 document.addEventListener('visibilitychange', () => { if (document.hidden) flush() });
 
 // ---------------- catalog ----------------
-let NAMES = new Map(), COLORS = new Map(Core.BUILTIN_COLORS), INDEX = null;
+let NAMES = new Map(), COLORS = new Map(Core.BUILTIN_COLORS), INDEX = null, BUILTIN = null;
+// Part names ship with the app (parts.json.gz, from Rebrickable with BrickLink
+// numbers) so search by name works without any setup. A BrickLink catalog
+// file loaded in Data › Catalog takes priority.
+async function loadBuiltin() {
+  try {
+    const r = await fetch('parts.json.gz');
+    if (!r.ok) return;
+    let buf = new Uint8Array(await r.arrayBuffer());
+    if (buf[0] === 0x1f && buf[1] === 0x8b) buf = new Uint8Array(await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+    BUILTIN = JSON.parse(new TextDecoder().decode(buf));
+    loadCatalog(); ver++;
+    if (!$('#results').hidden) showResults();
+    if (mode() === 'assign') drawAssignBar();
+  } catch (e) { console.warn('part names', e) }
+}
 function loadCatalog() {
   NAMES = new Map();
+  if (BUILTIN) for (const [id, n] of BUILTIN) NAMES.set('P|' + id, n);
   if (S.catParts) for (const [t, id, n] of S.catParts) NAMES.set(t + '|' + id, n);
   COLORS = new Map(Core.BUILTIN_COLORS);
   if (S.catColors) for (const [id, n, h] of S.catColors) COLORS.set(id, { n, h: h || (COLORS.get(id) || {}).h || '888888' });
   INDEX = null;
 }
 function index() {
-  if (!INDEX) INDEX = (S.catParts || []).map(([t, id, n]) => Core.indexPart(id, n, t));
+  if (!INDEX) { INDEX = []; for (const [k, n] of NAMES) { const j = k.indexOf('|'); INDEX.push(Core.indexPart(k.slice(j + 1), n, k.slice(0, j))) } }
   return INDEX;
 }
 const pname = (t, id) => NAMES.get(t + '|' + id) || '';
@@ -118,10 +134,10 @@ function toast(text, undo, ms = 6000) {
   if (undo) $('#undo').onclick = () => { const u = toastUndo; toastUndo = null; t.hidden = true; u && u() };
   toastT = setTimeout(() => { t.hidden = true; toastUndo = null }, undo ? ms : 2500);
 }
-function confirmBox(title, ok = 'Delete', danger = true) {
+function confirmBox(title, ok = 'Delete', danger = true, cancel = 'Cancel') {
   return new Promise(res => {
     const m = $('#modal'), s = $('#mscrim');
-    m.innerHTML = `<h2>${E(title)}</h2><div class="row2"><button class="btn sec" data-v="0">Cancel</button><button class="btn ${danger ? 'dang' : 'pri'}" data-v="1">${E(ok)}</button></div>`;
+    m.innerHTML = `<h2>${E(title)}</h2><div class="row2"><button class="btn sec" data-v="0">${E(cancel)}</button><button class="btn ${danger ? 'dang' : 'pri'}" data-v="1">${E(ok)}</button></div>`;
     m.hidden = s.hidden = false;
     const done = v => { m.hidden = s.hidden = true; res(v) };
     m.onclick = e => { const b = e.target.closest('[data-v]'); if (b) done(b.dataset.v === '1') };
@@ -275,11 +291,27 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // ---------------- overlays ----------------
+// Each tag gets a 100px card mapped onto the tag itself with a perspective
+// transform, so cards never cover other tags and shrink with distance. What a
+// card shows depends on how big the tag is on screen.
 const cards = new Map();
+const BOX = 100, MIN_SIDE = 56;
 function topInset() {
   for (const id of ['#scanBar', '#pickBar', '#assignBar']) { const e = $(id); if (!e.hidden) return e.offsetHeight + 4 }
   return 8;
 }
+// Detector corners come as top-right, top-left, bottom-left, bottom-right of the printed tag.
+const quadOf = c => [c[1], c[0], c[3], c[2]];
+function homography(q) {
+  const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = q;
+  const dx1 = x1 - x2, dx2 = x3 - x2, dy1 = y1 - y2, dy2 = y3 - y2, sx = x0 - x1 + x2 - x3, sy = y0 - y1 + y2 - y3;
+  const den = dx1 * dy2 - dx2 * dy1;
+  let g = 0, h = 0;
+  if (Math.abs(den) > 1e-9) { g = (sx * dy2 - dx2 * sy) / den; h = (dx1 * sy - sx * dy1) / den }
+  const a = x1 - x0 + g * x1, b = x3 - x0 + h * x3, d = y1 - y0 + g * y1, e = y3 - y0 + h * y3;
+  return `matrix3d(${a / BOX},${d / BOX},0,${g / BOX},${b / BOX},${e / BOX},0,${h / BOX},0,0,1,0,${x0},${y0},0,1)`;
+}
+const tierOf = side => side < 72 ? 0 : side < 150 ? 1 : 2;
 function layout() {
   const ov = $('#ov'), svg = $('#rings');
   const m = mode();
@@ -291,35 +323,28 @@ function layout() {
   const top = topInset();
   let rings = '';
   for (const [id, el] of cards) if (!vis.has(id)) { el.remove(); cards.delete(id) }
-  const placed = [];
-  const hit = (x, y, w, h) => placed.some(r => x < r[0] + r[2] + 4 && r[0] < x + w + 4 && y < r[1] + r[3] + 4 && r[1] < y + h + 4);
-  const order = [...vis].sort((a, b) => a[1].c[0].y - b[1].c[0].y);
-  for (const [id, v] of order) {
-    const pts = v.c.map(p => [ox + p.x * s, oy + p.y * s]);
-    const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
-    const cx = (Math.min(...xs) + Math.max(...xs)) / 2, y0 = Math.min(...ys), y1 = Math.max(...ys);
-    const cy = (y0 + y1) / 2;
+  for (const [id, v] of vis) {
+    let q = quadOf(v.c).map(p => [ox + p.x * s, oy + p.y * s]);
+    const cx = q.reduce((t, p) => t + p[0], 0) / 4, cy = q.reduce((t, p) => t + p[1], 0) / 4;
     if (cx < 0 || cx > W || cy < top || cy > H) { const el = cards.get(id); if (el) { el.remove(); cards.delete(id) } continue }
+    const area = Math.abs(q.reduce((t, p, i) => { const n = q[(i + 1) % 4]; return t + p[0] * n[1] - n[0] * p[1] }, 0)) / 2;
+    let side = Math.sqrt(area);
     const st = tagState(id, m);
-    rings += `<polygon points="${pts.map(p => p.join(',')).join(' ')}" fill="none" stroke="#0E1116" stroke-width="7" stroke-linejoin="round"/>` +
-      `<polygon points="${pts.map(p => p.join(',')).join(' ')}" fill="${st.fill || 'none'}" stroke="${st.ring}" stroke-width="${st.w || 3}" stroke-linejoin="round" ${st.dash ? 'stroke-dasharray="8 6"' : ''}/>`;
-    const key = m + ':' + ver;
+    const pts = q.map(p => p.join(',')).join(' ');
+    rings += `<polygon points="${pts}" fill="none" stroke="#0E1116" stroke-width="7" stroke-linejoin="round"/>` +
+      `<polygon points="${pts}" fill="none" stroke="${st.ring}" stroke-width="${st.w || 3}" stroke-linejoin="round" ${st.dash ? 'stroke-dasharray="8 6"' : ''}/>`;
+    // Small tags get a card a little bigger than the tag so it can still be tapped.
+    if (side < MIN_SIDE && side > 1) { const k = MIN_SIDE / side; q = q.map(([x, y]) => [cx + (x - cx) * k, cy + (y - cy) * k]); side = MIN_SIDE }
+    const tier = tierOf(side), key = m + ':' + ver + ':' + tier;
     let el = cards.get(id);
     if (!el) { el = document.createElement('div'); el.dataset.tag = id; ov.appendChild(el); cards.set(id, el) }
     if (el.dataset.k !== key) {
       el.dataset.k = key;
-      const c = card(id, m);
-      el.className = 'oc ' + c.cls;
-      el.innerHTML = c.html;
-      el.hidden = !c.html;
+      const c = card(id, m, tier);
+      el.hidden = !c;
+      if (c) { el.className = 'oc ' + c.cls; el.innerHTML = c.html; el.dataset.act = c.act || ''; el.setAttribute('aria-label', c.label || '') }
     }
-    if (el.hidden) continue;
-    const w = el.offsetWidth, h = el.offsetHeight;
-    const x = Math.max(8, Math.min(W - w - 8, cx - w / 2));
-    const above = y0 - 8 - h, below = Math.min(y1 + 8, H - h - 8);
-    let y = above >= top && !hit(x, above, w, h) ? above : !hit(x, below, w, h) ? below : above >= top ? above : below;
-    placed.push([x, y, w, h]);
-    el.style.transform = `translate(${Math.round(x)}px,${Math.round(y)}px)`;
+    if (!el.hidden) el.style.transform = homography(q);
   }
   svg.innerHTML = rings;
 }
@@ -336,53 +361,59 @@ function tagState(id, m) {
   if (its.some(([it]) => it.st === 'open')) return { ring: '#F5C518', w: 5 };
   return { ring: '#3FB950', w: 5, fill: 'rgba(63,185,80,.25)' };
 }
-function card(id, m) {
+// Up to four cells: 1, 2 or 4 across. More than four shows three and "+n".
+function cells(list, render, moreAct) {
+  const n = list.length;
+  const show = n > 4 ? list.slice(0, 3) : list;
+  const g = n === 1 ? 'g1' : n === 2 ? 'g2' : 'g4';
+  let html = show.map(render).join('');
+  if (n > 4) html += `<button class="c more" ${moreAct}>+${n - 3}</button>`;
+  return { g, html };
+}
+function card(id, m, tier) {
+  if (m === 'assign') {
+    const a = S.ui.assign, cur = mapCur(); if (!cur) return null;
+    const b = S.bins[id], here = b && b.parts.some(p => p.t === cur.t && p.id === cur.id && (p.c === 'all' || p.c.includes(cur.c)));
+    return { cls: 'map g1' + (here ? ' here' : ''), act: 'map', label: `Map ${cur.id} to bin ${id}`, html: here ? ICON('check') : 'Map' };
+  }
   if (m === 'scan') {
     const b = S.bins[id];
-    if (!b) return { cls: 'new', html: `<button data-act="bin" data-tag="${id}" style="display:flex;align-items:center;gap:6px;color:inherit;height:100%">${ICON('plus')}New bin <span class="tag">#${id}</span></button>` };
-    let html = `<button data-act="bin" data-tag="${id}" style="display:flex;flex-direction:column;gap:6px;text-align:left;color:inherit">`;
-    if (b.img) html += `<img class="pic" src="${b.img}" alt="">`;
-    const parts = b.parts.slice(0, b.img ? 0 : 3);
-    for (const p of parts) {
+    if (!b || !b.parts.length && !b.img) return { cls: 'new g1', act: 'bin', label: `New bin ${id}`, html: tier ? ICON('plus') : '+' };
+    if (b.img) return { cls: 'g1', act: 'bin', label: `Bin ${id}`, html: `<span class="c"><img class="pic" src="${b.img}" alt=""></span>` };
+    const parts = tier === 0 ? b.parts.slice(0, 1) : b.parts;
+    const r = cells(parts, p => {
       const c = p.c === 'all' ? 0 : p.c[0];
-      html += `<span class="r">${img(p.t, p.id, c)}${E(p.id)}</span>`;
-      html += p.c === 'all' ? `<span class="sm muted">All colors</span>` : `<span style="display:flex;gap:4px;flex-wrap:wrap">${p.c.slice(0, 6).map(c => `<span class="dot" style="background:${chex(c)}"></span>`).join('')}</span>`;
-    }
-    const more = b.parts.length - parts.length;
-    html += `<span class="tag">#${id}${more > 0 ? ` · ${b.parts.length} parts` : ''}</span></button>`;
-    return { cls: 'scan', html };
-  }
-  if (m === 'assign') {
-    const a = S.ui.assign, b = S.bins[id];
-    const has = b && b.parts.some(p => p.t === a.t && p.id === a.id);
-    return { cls: 'here', html: `<button data-act="here" data-tag="${id}" style="color:inherit;display:flex;align-items:center;gap:8px;height:100%">${has ? ICON('check') : ''}#${id}</button>` };
+      return `<span class="c">${img(p.t, p.id, c)}${tier === 2 ? `<span class="n">${E(p.id)}</span>` : ''}${p.c !== 'all' && tier ? `<span class="s" style="background:${chex(c)}"></span>` : ''}</span>`;
+    }, '');
+    return { cls: r.g, act: 'bin', label: `Bin ${id}`, html: r.html };
   }
   const its = binItems(id);
-  if (!its.length) return { cls: '', html: '' };
-  const openIts = its.filter(([it]) => it.st === 'open');
-  if (!openIts.length) return { cls: 'done', html: `<span style="display:flex;align-items:center;gap:6px">${ICON('check')}#${id}</span>` };
-  const multi = S.session.src.length > 1;
-  const room = Math.max(1, Math.min(5, Math.floor((window.innerHeight * 0.45) / 52)));
-  const show = openIts.length > room ? openIts.slice(0, room - 1) : openIts;
-  let html = '';
-  for (const [it, i] of show) {
-    html += `<div class="pr"><button class="pk" data-act="pick" data-i="${i}">${img(it.type, it.id, it.color)}<span>${E(it.id)}</span><span class="dot" style="background:${chex(it.color)}"></span><span class="q">×${it.qty}</span>` +
-      (multi ? `<span class="src" style="background:${SRC_COL[it.src % 6]}">${String.fromCharCode(65 + it.src)}</span>` : '') +
-      `</button><button class="x" data-act="miss" data-i="${i}" aria-label="Not available">${ICON('x')}</button></div>`;
+  if (!its.length) return null;
+  const open = its.filter(([it]) => it.st === 'open');
+  if (!open.length) return { cls: 'done g1', act: '', label: `Bin ${id} done`, html: ICON('check') };
+  if (tier === 0) {
+    const [it, i] = open[0];
+    return open.length === 1
+      ? { cls: 'g1', act: 'pick', label: `Pick ${it.id}`, html: `<span class="c" data-i="${i}">${img(it.type, it.id, it.color)}<span class="q">${it.qty}</span></span>` }
+      : { cls: 'g1', act: 'binlist', label: `${open.length} parts in bin ${id}`, html: `<span class="c">${img(it.type, it.id, it.color)}<span class="q">+${open.length - 1}</span></span>` };
   }
-  if (show.length < openIts.length) html += `<button class="more" data-act="binlist" data-tag="${id}">+${openIts.length - show.length}</button>`;
-  const done = its.length - openIts.length;
-  if (done) html += `<span class="tag" style="padding:0 8px 4px">${done} done</span>`;
-  return { cls: '', html };
+  const multi = S.session.src.length > 1;
+  const r = cells(open, ([it, i]) => `<button class="c" data-act="pick" data-i="${i}" aria-label="Pick ${E(it.id)}">${img(it.type, it.id, it.color)}<span class="q">×${it.qty}</span>` +
+    (tier === 2 ? `<span class="n">${E(it.id)}</span>` : '') + (multi ? `<span class="s" style="background:${SRC_COL[it.src % 6]}"></span>` : '') + `</button>`, 'data-act="binlist"');
+  const x = tier === 2 && open.length === 1 ? `<button class="x" data-act="miss" data-i="${open[0][1]}" aria-label="Not available">${ICON('x')}</button>` : '';
+  return { cls: r.g, act: open.length === 1 ? 'pick' : '', label: `Bin ${id}`, html: r.html + x };
 }
 $('#ov').onclick = e => {
-  const b = e.target.closest('[data-act]'); if (!b) return;
-  const a = b.dataset.act, tag = +b.dataset.tag, i = +b.dataset.i;
+  const card = e.target.closest('.oc'); if (!card) return;
+  const b = e.target.closest('[data-act]');
+  const a = b && b.dataset.act || card.dataset.act; if (!a) return;
+  const tag = +card.dataset.tag;
+  const i = +((b && b.dataset.i) ?? card.querySelector('[data-i]')?.dataset.i);
   if (a === 'bin') open({ t: 'bin', tag });
   else if (a === 'pick') pickItem(i);
   else if (a === 'miss') missItem(i);
   else if (a === 'binlist') binList(tag);
-  else if (a === 'here') hereSheet(tag);
+  else if (a === 'map') mapHere(tag);
 };
 
 // ---------------- scan search ----------------
@@ -403,7 +434,7 @@ function showResults() {
     const b = binOf(h.type, h.id);
     html += `<button data-t="${E(h.type)}" data-id="${E(h.id)}"><span class="th">${img(h.type, h.id, 0)}</span><span style="display:flex;flex-direction:column;flex:1"><b>${E(h.id)}</b><span class="nm">${E(h.name || pname(h.type, h.id))}</span></span><span class="bn">${b != null ? '#' + b : '+'}</span></button>`;
   }
-  r.innerHTML = html || `<div class="muted" style="padding:16px">No match${S.catParts ? '' : ' · load catalog in Data'}</div>`;
+  r.innerHTML = html || `<div class="muted" style="padding:16px">${NAMES.size ? 'No match' : 'Loading part names…'}</div>`;
   r.hidden = false;
 }
 $('#results').onclick = e => {
@@ -416,32 +447,88 @@ $('#results').onclick = e => {
 };
 document.addEventListener('pointerdown', e => { if (!e.target.closest('#results,#scanBar')) closeResults() });
 
-// ---------------- assign (scan a bin for a part) ----------------
-function startAssign(a) { S.ui.assign = a; save('ui'); closeResults(); draw() }
-function endAssign() { S.ui.assign = null; save('ui'); draw() }
-function drawAssignBar() {
-  const a = S.ui.assign;
-  $('#assignBar').innerHTML = `<div class="l1"><button class="ib" id="aClose" aria-label="Close">${ICON('x')}</button><span class="th">${img(a.t, a.id, a.c)}</span><span style="display:flex;flex-direction:column;flex:1"><b>${E(a.id)}</b><span class="sm muted">${a.c ? E(cname(a.c)) + ' · ' : ''}Scan its bin</span></span></div>`;
-  $('#aClose').onclick = endAssign;
+// ---------------- map mode (scan a bin for each part) ----------------
+// S.ui.assign = {q:[{t,id,cs:[colors],force}], i, total, one, from}. Each part
+// is shown above the camera; tapping Map on a bin puts it there and moves on.
+const unmappedCs = it => it.cs.filter(c => binFor(it.t, it.id, c) == null);
+const needsMap = it => it.force || unmappedCs(it).length > 0;
+function mapCur() {
+  const a = S.ui.assign; if (!a || !a.q) return null;
+  const it = a.q[a.i]; if (!it) return null;
+  const c = unmappedCs(it)[0] ?? it.cs[0] ?? 0;
+  return { t: it.t, id: it.id, c };
 }
-function hereSheet(tag) {
-  const a = S.ui.assign, b = S.bins[tag];
-  const name = pname(a.t, a.id);
-  const sh = sheet(`<div style="display:flex;align-items:center;gap:16px"><span class="th" style="width:96px;height:96px;border-radius:14px">${img(a.t, a.id, a.c)}</span>
-    <span style="display:flex;flex-direction:column;gap:6px"><span class="big">${E(a.id)}</span><span class="muted">${E(name)}</span>
-    ${a.c ? `<span class="chip" style="align-self:flex-start"><span class="dot" style="background:${chex(a.c)}"></span>${E(cname(a.c))}</span>` : ''}</span></div>
-    <div class="li" style="background:var(--bg)"><span class="grow"><b>Bin #${tag}</b></span><span class="muted sm" style="padding-right:8px">${b ? b.parts.length + ' parts' : 'New'}</span></div>
-    <div class="row2"><button class="btn ghost" data-v="later" style="flex:none">Later</button>${a.c ? `<button class="btn sec" data-v="one">${E(cname(a.c))} only</button>` : ''}<button class="btn pri" data-v="all">All colors</button></div>`);
-  sh.onclick = e => {
-    const v = e.target.closest('[data-v]')?.dataset.v; if (!v) return;
-    closeSheet();
-    if (v === 'later') { addExc('unassigned', a); return endAssign() }
-    const before = snap('bins', 'session');
-    const moved = assign(tag, a.t, a.id, v === 'all' ? 'all' : [a.c]);
-    remap();
-    endAssign();
-    toast(`${a.id} → #${tag}${moved.length ? ' (moved from #' + moved.join(', #') + ')' : ''}`, () => restore(before));
-  };
+function startMap(q, from) {
+  q = q.filter(needsMap);
+  if (!q.length) return;
+  S.ui.assign = { q, i: 0, total: q.length, one: false, from };
+  S.ui.page = null;
+  save('ui'); closeResults(); draw();
+}
+function startAssign(a) { startMap([{ t: a.t, id: a.id, cs: [a.c || 0], force: true }], a.from) }
+function endAssign() { S.ui.assign = null; save('ui'); draw() }
+function mapNext() {
+  const a = S.ui.assign;
+  while (a.i < a.q.length && !needsMap(a.q[a.i])) a.i++;
+  if (a.i >= a.q.length) { S.ui.assign = null; save('ui'); draw(); return false }
+  save('ui'); ver++; draw(); return true;
+}
+function mapHere(tag) {
+  const a = S.ui.assign, cur = mapCur(); if (!cur) return;
+  const before = snap('bins', 'session', 'ui');
+  const it = a.q[a.i];
+  const moved = assign(tag, cur.t, cur.id, a.one && cur.c ? [cur.c] : 'all');
+  remap(); buzz();
+  it.force = false;
+  // "Only this color" leaves the part's other colors in the list to map next.
+  if (!unmappedCs(it).length) a.i++;
+  const more = mapNext();
+  toast(`${cur.id} → #${tag}${moved.length ? ' (was #' + moved.join(', #') + ')' : ''}${more ? '' : ' · all mapped'}`, () => restore(before));
+}
+function mapSkip() {
+  const a = S.ui.assign, cur = mapCur(); if (!cur) return;
+  const before = snap('exc', 'ui');
+  addExc('unassigned', cur);
+  a.q[a.i].force = false; a.i++;
+  mapNext();
+  toast(`${cur.id} skipped`, () => restore(before));
+}
+function drawAssignBar() {
+  const a = S.ui.assign, cur = mapCur();
+  if (!cur) { S.ui.assign = null; save('ui'); return draw() }
+  const name = pname(cur.t, cur.id);
+  const done = a.i, pct = a.total ? done / a.total * 100 : 0;
+  $('#assignBar').innerHTML = `<div class="l1"><button class="ib" id="aClose" aria-label="Stop mapping">${ICON('x')}</button>
+    <span class="th big">${img(cur.t, cur.id, cur.c)}</span>
+    <span style="display:flex;flex-direction:column;flex:1;min-width:0"><b class="big" style="font-size:20px">${E(cur.id)}</b><span class="sm muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${E(name)}</span></span>
+    ${a.total > 1 ? `<button class="btn ghost" id="aSkip" style="height:44px;flex:none;padding:0 14px">Skip</button>` : ''}</div>
+   <div style="display:flex;align-items:center;gap:8px">${cur.c ? `<button class="chip ${a.one ? '' : 'on'}" data-one="0" style="height:32px">All colors</button><button class="chip ${a.one ? 'on' : ''}" data-one="1" style="height:32px"><span class="dot" style="background:${chex(cur.c)}"></span>${E(cname(cur.c))} only</button>` : ''}
+    ${a.total > 1 ? `<span class="bar6"><i style="width:${pct}%"></i></span><b class="sm">${done}/${a.total}</b>` : ''}</div>`;
+  $('#aClose').onclick = endAssign;
+  if ($('#aSkip')) $('#aSkip').onclick = mapSkip;
+  $('#assignBar').querySelectorAll('[data-one]').forEach(b => b.onclick = () => { a.one = b.dataset.one === '1'; save('ui'); ver++; drawAssignBar(); layout() });
+}
+// Unmapped parts of these lists, one entry per part with its colors.
+function mapQueue(lists) {
+  const m = new Map();
+  for (const l of lists) for (const i of l.items) {
+    if (binFor(i.type, i.id, i.color) != null) continue;
+    const k = i.type + '|' + i.id;
+    const o = m.get(k) || m.set(k, { t: i.type, id: i.id, cs: [] }).get(k);
+    if (!o.cs.includes(i.color)) o.cs.push(i.color);
+  }
+  return [...m.values()].sort((x, y) => x.id.localeCompare(y.id, undefined, { numeric: true }));
+}
+let fresh = [];
+async function offerMap() {
+  const keys = fresh; fresh = [];
+  if (S.ui.assign || !$('#modal').hidden || (S.session && !S.session.done && mode() === 'pick')) return;
+  const lists = S.lists.filter(l => keys.includes(l.key));
+  const q = mapQueue(lists);
+  if (!q.length) return;
+  const n = q.length;
+  if (!await confirmBox(`${lists.length > 1 ? 'These lists contain' : 'This list contains'} ${n} part${n === 1 ? '' : 's'} with no known bin location${n === 1 ? '' : 's'}. Map ${n === 1 ? 'it' : 'them'} now?`, 'Map', false, 'Not now')) return;
+  startMap(q, 'list');
 }
 function addExc(kind, a, note) {
   const k = kind + '|' + a.t + '|' + a.id + '|' + (a.c || 0);
@@ -628,7 +715,7 @@ function colorPicker(tag, k) {
 function pageUnassigned(f) {
   const s = S.session;
   const its = s.items.map((it, i) => [it, i]).filter(([it]) => it.st === 'open' && it.bin == null);
-  f.innerHTML = head('No bin') + `<div class="list">${its.map(([it, i]) => `
+  f.innerHTML = head('No bin', its.length > 1 ? `<button class="btn pri" id="uAll" style="height:44px">Map all</button>` : '') + `<div class="list">${its.map(([it, i]) => `
    <div class="mrow"><button data-a="${i}" style="flex:1;display:flex;align-items:center;gap:10px;text-align:left;min-height:44px"><span class="th">${img(it.type, it.id, it.color)}</span>
     <span style="display:flex;flex-direction:column"><b>${E(it.id)} <span class="muted" style="font-weight:500">×${it.qty}</span></b><span class="sm muted">${E(cname(it.color))}${pname(it.type, it.id) ? ' · ' + E(pname(it.type, it.id)) : ''}</span></span></button>
     <button class="ib" data-m="${i}" aria-label="Not available">${ICON('x')}</button></div>`).join('') || '<span class="muted">All parts have bins</span>'}</div>`;
@@ -637,6 +724,7 @@ function pageUnassigned(f) {
     if (b.dataset.a != null) { const it = s.items[+b.dataset.a]; S.ui.page = null; startAssign({ t: it.type, id: it.id, c: it.color, from: 'pick' }) }
     else { missItem(+b.dataset.m); drawPage() }
   };
+  if ($('#uAll')) $('#uAll').onclick = () => startMap(mapQueue([{ items: its.map(([it]) => it) }]), 'pick');
 }
 
 function pageReport(f) {
@@ -718,6 +806,7 @@ function pageSlot(f) {
 function pageCat(f) {
   const n = S.catParts ? S.catParts.length : 0, c = S.catColors ? S.catColors.length : 0;
   f.innerHTML = head('Catalog') + `
+   <div class="li"><span class="grow"><b>Built in</b><span class="sm muted">${BUILTIN ? BUILTIN.length.toLocaleString() + ' parts · Rebrickable' : 'Not loaded'}</span></span></div>
    <a class="li" href="https://www.bricklink.com/catalogDownload.asp" target="_blank" rel="noopener"><span class="grow"><b>BrickLink catalog download</b><span class="sm muted">Parts and Colors, tab-delimited</span></span>${ICON('ext')}</a>
    <label class="drop">${ICON('down')}<span>Parts file${n ? ` · ${n.toLocaleString()}` : ''}</span><input type="file" id="cP" accept=".txt,.tsv,.csv,.xml"></label>
    <label class="drop">${ICON('down')}<span>Colors file${c ? ` · ${c}` : ''}</span><input type="file" id="cC" accept=".txt,.tsv,.csv,.xml"></label>
@@ -777,6 +866,7 @@ const newKey = () => now().toString(36) + Math.random().toString(36).slice(2, 6)
 function addList(name, fmt, items, unmapped) {
   const key = newKey();
   S.lists.unshift({ key, name, fmt, at: now(), items, unmapped: unmapped || [] });
+  fresh.push(key);
   S.ui.sel = [...new Set([key, ...S.ui.sel])];
   for (const i of items) if (i.ldraw != null) addExc('color', { t: i.type, id: i.id, c: 0 }, 'LDraw color ' + i.ldraw);
   save('lists', 'ui');
@@ -808,6 +898,7 @@ async function importFiles(files) {
     await new Promise(r => setTimeout(r, 300));
   }
   prog = null; drawData();
+  offerMap();
 }
 async function sendSheet(l) {
   const data = await Core.pack({ n: l.name, f: l.fmt, i: l.items.map(i => [i.type, i.id, i.color, i.qty]), u: l.unmapped });
@@ -864,9 +955,9 @@ async function api(path, body) {
       cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout ? AbortSignal.timeout(20000) : undefined });
   } catch (e) { throw new Error(navigator.onLine === false ? 'Offline' : 'No reply') }
   if (r.status === 401 || r.status === 403) throw new Error('Token refused');
-  if (!r.ok) throw new Error('Server ' + r.status);
-  if (r.status === 204) return null;
   const t = await r.text();
+  if (!r.ok) { let m = ''; try { m = String(JSON.parse(t).error || '') } catch (e) {} throw new Error(m ? m.slice(0, 200) : 'Server ' + r.status) }
+  if (r.status === 204 || !t) return null;
   try { return t ? JSON.parse(t) : null } catch (e) { throw new Error('Reply is not JSON') }
 }
 function queueResults(s) {
@@ -921,6 +1012,7 @@ async function pull() {
       else add.push({ key: newKey(), name: g.name, fmt: 'server', ref: g.ref, at: now(), items: g.items, unmapped: [] });
     }
     S.lists.unshift(...add);
+    fresh.push(...add.map(l => l.key));
     S.ui.sel = [...new Set([...add.map(l => l.key), ...S.ui.sel])].filter(k => S.lists.some(l => l.key === k));
     save('lists', 'ui');
     sync.at = now();
@@ -928,6 +1020,7 @@ async function pull() {
   } catch (e) { sync.err = e.message; sync.at = now() }
   sync.busy = false;
   if (mode() === 'data') drawData(); else drawSync();
+  if (fresh.length && (mode() === 'data' || mode() === 'nopick')) offerMap(); else fresh = [];
 }
 function drawSync() {
   const el = $('#dSync'); if (!el) return;
@@ -942,7 +1035,8 @@ function pageServer(f) {
    <input id="sUrl" type="url" inputmode="url" placeholder="https://" value="${E(c.endpoint)}" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Server address">
    <input id="sTok" type="password" placeholder="Token" value="${E(c.token)}" autocomplete="off" aria-label="Token">
    <div id="sMsg" class="sm" style="min-height:20px"></div>
-   <div class="row2">${c.endpoint ? `<button class="btn ghost" id="sOff" style="flex:none">Disconnect</button>` : ''}<button class="btn pri" id="sOk">Connect</button></div>`;
+   <div class="row2">${c.endpoint ? `<button class="btn ghost" id="sOff" style="flex:none">Disconnect</button>` : ''}<button class="btn pri" id="sOk">Connect</button></div>
+   <a class="li" href="https://github.com/iragm/lego-bin-scanner/blob/main/bricklink-worker/README.md" target="_blank" rel="noopener"><span class="grow"><b>BrickLink store orders</b><span class="sm muted">Setup, about 10 minutes</span></span>${ICON('ext')}</a>`;
   const msg = (t, bad) => { const m = $('#sMsg'); m.textContent = t; m.style.color = bad ? 'var(--warn)' : '' };
   $('#sOk').onclick = async () => {
     const url = $('#sUrl').value.trim().replace(/\/+$/, ''), tok = $('#sTok').value.trim();
@@ -1043,13 +1137,15 @@ function drawLabels() {
   loadCatalog(); relook(); remap();
   if (S.ui.page && !['bin', 'report', 'unassigned', 'exc', 'slot', 'cat', 'reports', 'server'].includes(S.ui.page.t)) S.ui.page = null;
   if (S.ui.page && ['report', 'unassigned'].includes(S.ui.page.t) && !S.session) S.ui.page = null;
+  if (S.ui.assign && !S.ui.assign.q) S.ui.assign = { q: [{ t: S.ui.assign.t, id: S.ui.assign.id, cs: [S.ui.assign.c || 0], force: true }], i: 0, total: 1, one: false, from: S.ui.assign.from };
   if (S.session && !S.session.done) { S.session.last = now(); if (!S.ui.page && !S.ui.assign) S.ui.tab = 'pick' }
   await hashImport();
   draw();
-  hashConnect();
-  addEventListener('hashchange', async () => { await hashImport(); draw(); hashConnect() });
+  if (fresh.length) offerMap(); else hashConnect();
+  addEventListener('hashchange', async () => { await hashImport(); draw(); if (fresh.length) offerMap(); else hashConnect() });
   addEventListener('online', () => pull());
   if (hasServer()) pull();
+  loadBuiltin();
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
 window.__app = { S, draw, vis, layout, startPick, assign, remap, flush, pull, sync, pushOutbox };

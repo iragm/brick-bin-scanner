@@ -1,6 +1,6 @@
 # LEGO bin scanner
 
-A web page for a phone that reads AprilTag labels on storage bins and shows what is in each bin. Load a BrickLink wanted list, walk the shelves, and tap each part as you pick it. Everything is kept on the device; nothing is uploaded.
+A web page for a phone that reads AprilTag labels on storage bins and shows what is in each bin. Load a BrickLink wanted list, or connect your BrickLink store's orders, walk the shelves, and tap each part as you pick it. Everything is kept on the device; nothing is uploaded.
 
 ## Run it
 
@@ -15,8 +15,9 @@ Then open http://localhost:8000/ on the phone.
 
 ## Tabs
 
-- **Scan** (default): point the camera at bins to see what is in them. Tap a bin to edit it, or tap **New bin** on a tag that has no contents yet. Search finds a part and its bin, which is also how parts are put away. A part with no bin can be assigned by scanning the bin it goes in.
-- **Pick**: tap a part to mark it picked, or ✕ if it is not there. Undo stays up for 6 seconds. A bin goes green only when every part in it is picked. Parts with no bin show under the ⚠ button; assign each one by scanning its bin. **Finish** opens the report.
+- **Scan** (default): point the camera at bins to see what is in them. Each tag is covered by a card the size of the tag showing the parts inside, so a whole shelf of tags stays readable. Close tags show more: up to four part pictures, then part numbers. Tap a card to edit the bin; a `+` card is a tag with nothing in it yet. Search finds a part by number or name and shows its bin, which is also how parts are put away.
+- **Pick**: tap a part on a bin's card to mark it picked. A bin with more than four parts shows `+n`, which lists them all with ✕ for not there. Undo stays up for 6 seconds. A bin goes green only when every part in it is picked. Parts with no bin show under the ⚠ button, with **Map all**. **Finish** opens the report.
+- **Map**: when a list is opened and some of its parts have no bin, the scanner offers to map them. It shows one part at a time above the camera; tap **Map** on the bin it is in, and it moves to the next. **All colors** or **this color only**, **Skip**, a progress bar, and Undo after each one.
 - **Labels**: tag size in mm, how many new labels, or a list of tags to reprint. Makes a PDF; print it at 100%.
 - **Data**: open `.xml` or `.io` files, choose one or more lists, start a pick. Also exceptions, slotting, past reports, the BrickLink catalog, backup, and an optional server (below).
 
@@ -82,7 +83,9 @@ TOKEN=secret node examples/server.js
 
 Then **Data › Server**: `http://localhost:8787`, token `secret`.
 
-For a real service, any host that runs a small function works. BrickLink's API refuses calls from browsers and needs its keys kept off the page, which is why a server sits in the middle. Its tokens can be set to work from any IP address (IP and mask both `0.0.0.0`), so the host does not need a static IP; Cloudflare Workers' free plan is plenty for one store.
+### BrickLink store orders
+
+[`bricklink-worker/`](bricklink-worker/README.md) is a ready-made server for BrickLink store orders: a Cloudflare Worker with a Deploy to Cloudflare button, a setup page that connects a phone in one tap, and step-by-step instructions for non-technical sellers. BrickLink's API refuses calls from browsers and its keys must stay off the page, which is why a server sits in the middle. BrickLink tokens can be set to work from any IP address, so no static IP is needed, and Cloudflare's free plan is plenty for one store.
 
 ## Files it reads
 
@@ -90,7 +93,9 @@ For a real service, any host that runs a small function works. BrickLink's API r
 |---|---|
 | BrickLink wanted list XML | Also Studio's BrickLink XML export. The most reliable input. |
 | Studio `.io` | Read from the model inside. LDraw colors are matched to BrickLink colors from a built-in table; any color not in it shows in Exceptions. |
-| BrickLink catalog download | Parts and Colors, tab-delimited or XML, from bricklink.com/catalogDownload.asp. Gives part names for search and all color names. Without it you can still type part numbers. |
+| BrickLink catalog download | Optional. Parts and Colors, tab-delimited or XML, from bricklink.com/catalogDownload.asp. Its names replace the built-in ones, and it adds minifigs, sets and all color names. |
+
+About 70,000 part names with BrickLink numbers ship with the app (`parts.json.gz`, from [Rebrickable](https://rebrickable.com/downloads/)), so search by name works without any setup. `python3 make_parts.py` rebuilds it.
 
 Search ignores the order of sizes: `1x4x3`, `1x3x4` and `3 x 4 x 1` find the same parts.
 
@@ -118,6 +123,8 @@ The label printer hands out tag numbers, so print new labels on one device only.
 | `sw.js`, `manifest.webmanifest`, `icon.svg` | Offline use and install |
 | `tagtest.html`, `src/tagtest.html` | The original camera test |
 | `examples/server.js` | Smallest server for **Connect a server** |
+| `parts.json.gz`, `make_parts.py` | Built-in part names and the script that makes them |
+| `bricklink-worker/` | BrickLink store orders server (Cloudflare Worker) |
 | `make_tags.py` | Makes the test tag PDF and `src/bits.json` |
 | `vendor/` | Prebuilt AprilTag WebAssembly detector and its licenses |
 
@@ -131,5 +138,7 @@ Edit files in `src/`, then run `python3 build.py`.
 - The official BrickLink API has no wanted list endpoint, so wanted lists move as XML files.
 
 ## Credits
+
+Part names: [Rebrickable](https://rebrickable.com/downloads/) downloads, through [rb.db](https://github.com/ojuuji/rb.db).
 
 Detector: [AprilTag](https://github.com/AprilRobotics/apriltag) (BSD 2-Clause), through [apriltag-js-standalone](https://github.com/conix-center/apriltag-js-standalone) (BSD 3-Clause).

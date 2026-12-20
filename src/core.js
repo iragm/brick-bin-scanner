@@ -127,7 +127,7 @@ function parseCatalog(text) {
     return { kind: 'colors', rows: rows.map(r => [+r[cid], r[cname], rgb >= 0 ? (r[rgb] || '').replace('#', '') : '']).filter(r => r[0] >= 0 && r[1]) };
   const num = col(/^(number|item ?no|item ?number|part ?num|part_num|part)$/), name = col(/^(name|item ?name|description)$/);
   if (num >= 0 && name >= 0)
-    return { kind: 'parts', rows: rows.map(r => ['P', (r[num] || '').trim(), (r[name] || '').trim()]).filter(r => r[1] && r[2]) };
+    return { kind: 'parts', rows: rows.map(r => ['P', (r[num] || '').trim(), ent((r[name] || '').trim())]).filter(r => r[1] && r[2]) };
   throw new Error('Not a BrickLink parts or colors file');
 }
 

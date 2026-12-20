@@ -45,22 +45,25 @@ input[type=checkbox],input[type=radio]{width:20px;height:20px;accent-color:var(-
 #vid{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 #rings{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 #ov{position:absolute;inset:0;pointer-events:none}
-.oc{position:absolute;left:0;top:0;pointer-events:auto;background:rgba(14,17,22,.92);border:1px solid var(--line2);border-radius:12px;padding:4px;display:flex;flex-direction:column;gap:4px;transition:transform 90ms linear;will-change:transform}
-.oc.scan{padding:8px;gap:6px;max-width:150px;cursor:pointer}
-.oc .r{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600}
-.oc .r img,.oc .r svg{width:26px;height:20px;object-fit:contain;flex:none}
-.oc .pr{display:flex;align-items:center;gap:2px}
-.oc .pk{flex:1;height:48px;border-radius:8px;background:#1C222A;display:flex;align-items:center;gap:6px;padding:0 8px;font-weight:600;font-size:13px;min-width:132px;text-align:left}
-.oc .pk img{width:28px;height:24px;object-fit:contain;flex:none}
-.oc .x{width:44px;height:48px;border-radius:8px;color:var(--soft);display:flex;align-items:center;justify-content:center}
-.oc .q{color:var(--soft);font-weight:500}
-.oc .src{margin-left:auto;font-size:10px;font-weight:700;color:var(--on);border-radius:4px;padding:1px 4px}
-.oc.done{background:#1E3A27;border-color:var(--ok);color:var(--ok);padding:6px 10px;font-weight:700}
-.oc.new{border:1.5px dashed var(--acc);color:var(--acc);height:48px;padding:0 14px;flex-direction:row;align-items:center;font-weight:600}
-.oc.here{background:var(--acc);color:var(--on);border:0;height:52px;padding:0 20px;flex-direction:row;align-items:center;font-weight:700;font-size:16px}
-.oc .more{height:36px;border-radius:8px;color:var(--soft);font-size:13px;font-weight:600}
-.oc .pic{width:120px;height:72px;border-radius:8px;object-fit:cover}
-.oc .tag{font-size:11px;color:var(--faint);font-weight:600}
+/* Tag cards: a 100px square mapped onto each tag with matrix3d, so they sit inside the code at its size and angle. */
+.oc{position:absolute;left:0;top:0;width:100px;height:100px;box-sizing:border-box;transform-origin:0 0;pointer-events:auto;cursor:pointer;background:rgba(14,17,22,.9);border-radius:7px;overflow:hidden;display:grid;gap:3px;padding:4px;color:var(--ink);font-weight:700;will-change:transform}
+.oc.g1{grid-template:1fr/1fr}.oc.g2{grid-template:1fr/1fr 1fr}.oc.g4{grid-template:1fr 1fr/1fr 1fr}
+.oc .c{position:relative;display:flex;align-items:center;justify-content:center;border-radius:5px;background:#1E242C;min-width:0;min-height:0;overflow:hidden;padding:0;color:inherit}
+.oc .c img,.oc .c>svg{max-width:84%;max-height:84%;object-fit:contain}
+.oc .c .pic{width:100%;height:100%;max-width:none;max-height:none;object-fit:cover}
+.oc .q{position:absolute;right:2px;bottom:1px;font-size:11px;line-height:1;padding:1px 3px;border-radius:3px;background:rgba(14,17,22,.85)}
+.oc .n{position:absolute;left:2px;top:1px;font-size:9px;line-height:1;padding:1px 3px;border-radius:3px;background:rgba(14,17,22,.85);max-width:90%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.oc .s{position:absolute;right:2px;top:1px;width:9px;height:9px;border-radius:2px}
+.oc .more{font-size:22px;color:var(--soft)}
+.oc .x{position:absolute;right:3px;top:3px;width:26px;height:26px;border-radius:6px;background:rgba(14,17,22,.9);color:var(--soft);display:flex;align-items:center;justify-content:center;z-index:1}
+.oc .x svg{width:16px;height:16px}
+.oc.new{background:rgba(14,17,22,.9);border:2px dashed var(--acc);color:var(--acc);place-items:center;font-size:15px}
+.oc.new svg{width:34px;height:34px}
+.oc.done{background:rgba(35,110,52,.95);color:#fff;place-items:center}
+.oc.done svg{width:46px;height:46px;stroke-width:3}
+.oc.map{background:var(--acc);color:var(--on);place-items:center;font-size:24px}
+.oc.map.here{background:#1E3A27;color:var(--ok);font-size:15px}
+#assignBar .big{width:64px;height:64px;border-radius:12px}
 #camMsg{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;color:var(--soft)}
 .top{position:fixed;left:0;right:0;top:0;padding:10px 12px;padding-top:max(10px,env(safe-area-inset-top));background:rgba(14,17,22,.9);display:flex;flex-direction:column;gap:10px;z-index:5}
 .top .l1{display:flex;gap:8px;align-items:center}

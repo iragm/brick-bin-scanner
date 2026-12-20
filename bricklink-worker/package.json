@@ -1,0 +1,43 @@
+{
+  "name": "bricklink-bin-scanner",
+  "private": true,
+  "description": "BrickLink store orders for the LEGO bin scanner",
+  "type": "module",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev",
+    "test": "node test/worker.test.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.45.0"
+  },
+  "cloudflare": {
+    "label": "BrickLink orders for the LEGO bin scanner",
+    "bindings": {
+      "BRICKLINK_CONSUMER_KEY": {
+        "description": "From bricklink.com/v2/api/register_consumer.page: Consumer Key."
+      },
+      "BRICKLINK_CONSUMER_SECRET": {
+        "description": "From the same BrickLink page: Consumer Secret."
+      },
+      "BRICKLINK_TOKEN": {
+        "description": "From the same page: Token Value of the access token registered with IP 0.0.0.0 and mask 0.0.0.0."
+      },
+      "BRICKLINK_TOKEN_SECRET": {
+        "description": "From the same page: Token Secret of that access token."
+      },
+      "SCANNER_PASSWORD": {
+        "description": "Make up a long password. You type it once on your phone to connect the scanner."
+      },
+      "ORDER_STATUSES": {
+        "description": "BrickLink order statuses to pick, comma separated."
+      },
+      "MARK_PACKED": {
+        "description": "yes: set an order to PACKED on BrickLink when every lot is picked. no: leave it."
+      },
+      "SCANNER_URL": {
+        "description": "Where the scanner page is. Leave as is unless you host your own copy."
+      }
+    }
+  }
+}
