@@ -99,7 +99,7 @@ function csvRows(text) {
 }
 const ent = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'")
   .replace(/&#(\d+);/g, (m, n) => String.fromCharCode(n)).replace(/&amp;/g, '&');
-const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 function xmlItems(text, wrap = 'ITEM') {
   const out = [];
   const re = new RegExp(`<${wrap}>([\\s\\S]*?)</${wrap}>`, 'gi');
@@ -127,7 +127,7 @@ function parseCatalog(text) {
     return { kind: 'colors', rows: rows.map(r => [+r[cid], r[cname], rgb >= 0 ? (r[rgb] || '').replace('#', '') : '']).filter(r => r[0] >= 0 && r[1]) };
   const num = col(/^(number|item ?no|item ?number|part ?num|part_num|part)$/), name = col(/^(name|item ?name|description)$/);
   if (num >= 0 && name >= 0)
-    return { kind: 'parts', rows: rows.map(r => ['P', (r[num] || '').trim(), (r[name] || '').trim()]).filter(r => r[1] && r[2]) };
+    return { kind: 'parts', rows: rows.map(r => ['P', (r[num] || '').trim(), ent((r[name] || '').trim())]).filter(r => r[1] && r[2]) };
   throw new Error('Not a BrickLink parts or colors file');
 }
 
@@ -139,6 +139,7 @@ function parseWanted(text) {
     color: o.COLOR != null && o.COLOR !== '' ? +o.COLOR : 0,
     qty: Math.max(1, +(o.MINQTY || o.QTY || 1) || 1),
     filled: +(o.QTYFILLED || 0) || 0,
+    ...(/^[NU]$/i.test(o.CONDITION || '') ? { cond: o.CONDITION.toUpperCase() } : {}),
   })).filter(i => i.id);
   if (!items.length) throw new Error('No items found');
   return items;
@@ -147,14 +148,14 @@ function wantedXml(items) {
   return '<INVENTORY>\n' + items.map(i =>
     `<ITEM><ITEMTYPE>${esc(i.type)}</ITEMTYPE><ITEMID>${esc(i.id)}</ITEMID>` +
     (i.color ? `<COLOR>${i.color}</COLOR>` : '') +
-    `<MINQTY>${i.qty}</MINQTY>` + (i.filled != null ? `<QTYFILLED>${i.filled}</QTYFILLED>` : '') +
+    `<MINQTY>${i.qty}</MINQTY>` + (i.cond ? `<CONDITION>${i.cond}</CONDITION>` : '') + (i.filled != null ? `<QTYFILLED>${i.filled}</QTYFILLED>` : '') +
     `<NOTIFY>N</NOTIFY></ITEM>`).join('\n') + '\n</INVENTORY>\n';
 }
 // Same part and color added together.
 function mergeItems(items) {
   const m = new Map();
   for (const i of items) {
-    const k = i.type + '|' + i.id + '|' + i.color;
+    const k = i.type + '|' + i.id + '|' + i.color + '|' + (i.cond || '');
     const o = m.get(k);
     if (o) o.qty += i.qty; else m.set(k, { ...i });
   }
@@ -317,7 +318,90 @@ function parseIds(s, max = 586) {
   return out;
 }
 
+// ---------- cleaning ----------
+// Everything that comes from outside (files, links, servers, backups) goes
+// through these before it is stored or drawn, so ids are short strings and
+// numbers are numbers.
+const ITEM_TYPES = /^[PMSGBCIO]$/;
+const int = (v, min, max, d) => { const n = Math.round(+v); return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : d };
+function cleanItem(i) {
+  if (!i || typeof i !== 'object') return null;
+  const t = String(i.type || 'P').toUpperCase();
+  const id = String(i.id ?? '').trim().slice(0, 60);
+  if (!id) return null;
+  const o = { type: ITEM_TYPES.test(t) ? t : 'P', id, color: int(i.color, 0, 99999, 0), qty: int(i.qty, 1, 99999, 1) };
+  const c = String(i.cond || '').toUpperCase();
+  if (c === 'N' || c === 'U') o.cond = c;
+  return o;
+}
+const cleanItems = items => (Array.isArray(items) ? items : []).map(cleanItem).filter(Boolean);
+const hex6 = h => /^[0-9a-f]{6}$/i.test(String(h || '').replace('#', '')) ? String(h).replace('#', '') : '';
+const safeImg = u => typeof u === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(u) ? u : '';
+// A bin: {id, parts:[{t, id, c:'all'|[colors]}], img, at}
+function cleanBins(bins) {
+  const out = {};
+  for (const [k, b] of Object.entries(bins && typeof bins === 'object' ? bins : {})) {
+    const tag = int(k, 0, 586, -1);
+    if (tag < 0 || !b || typeof b !== 'object') continue;
+    const parts = (Array.isArray(b.parts) ? b.parts : []).map(p => {
+      const it = cleanItem({ type: p && p.t, id: p && p.id });
+      if (!it) return null;
+      const c = p.c === 'all' ? 'all' : (Array.isArray(p.c) ? p.c : []).map(x => int(x, 0, 99999, 0));
+      return c === 'all' || c.length ? { t: it.type, id: it.id, c } : null;
+    }).filter(Boolean);
+    const o = { id: tag, parts, at: int(b.at, 0, 1e15, 0) };
+    if (safeImg(b.img)) o.img = b.img;
+    out[tag] = o;
+  }
+  return out;
+}
+
+// ---------- server (README: "Connect a server") ----------
+const API_VERSION = 1;
+// Base URL plus path. https only, except on this computer for testing.
+function apiUrl(base, path) {
+  const b = String(base || '').trim().replace(/\/+$/, '');
+  if (!/^https:\/\/[^/]/i.test(b) && !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(b)) throw new Error('Needs https://');
+  return b + path;
+}
+// GET /lists reply -> [{ref, name, items}]. Bad entries are skipped, not fatal.
+function parseRemote(o) {
+  const arr = Array.isArray(o) ? o : o && Array.isArray(o.lists) ? o.lists : null;
+  if (!arr) throw new Error('No lists in reply');
+  const out = [], seen = new Set();
+  for (const l of arr) {
+    if (!l || l.ref == null || String(l.ref).trim() === '') continue;
+    const ref = String(l.ref).trim().slice(0, 200);
+    if (seen.has(ref)) continue;
+    const items = mergeItems(cleanItems(l.items));
+    if (!items.length) continue;
+    seen.add(ref);
+    out.push({ ref, name: String(l.name || ref).trim().slice(0, 120) || ref, items });
+  }
+  return out;
+}
+// POST /results body for source list k of a finished pick.
+function resultsBody(session, k) {
+  const src = session.src[k];
+  return {
+    v: API_VERSION, ref: src.ref, name: src.name,
+    started: new Date(session.at).toISOString(), finished: new Date(session.done || Date.now()).toISOString(),
+    items: session.items.filter(it => it.src === k).map(it => ({ type: it.type, id: it.id, color: it.color, qty: it.qty,
+      ...(it.cond ? { cond: it.cond } : {}), status: it.st === 'picked' ? 'picked' : 'missing', bin: it.bin ?? null })),
+  };
+}
+// #connect=<url>&token=<token> from a server's setup link.
+function parseConnect(hash) {
+  const m = String(hash || '').match(/^#connect=([^&]+)(?:&token=([^&]*))?/);
+  if (!m) return null;
+  let endpoint, token;
+  try { endpoint = decodeURIComponent(m[1]); token = m[2] ? decodeURIComponent(m[2]) : '' } catch (e) { throw new Error('Setup link is damaged') }
+  apiUrl(endpoint, '');
+  return { endpoint: endpoint.trim().replace(/\/+$/, ''), token };
+}
+
 return { COLORS, LDRAW_TO_BL, BL_TO_LDRAW, BUILTIN_COLORS, tokens, indexPart, search, csvRows, parseCatalog, parseWanted, wantedXml,
-  mergeItems, zipDecrypt, unzip, parseLdraw, parseIo, pack, unpack, labelPdf, parseIds, esc };
+  mergeItems, zipDecrypt, unzip, parseLdraw, parseIo, pack, unpack, labelPdf, parseIds, esc,
+  API_VERSION, apiUrl, parseRemote, resultsBody, parseConnect, cleanItem, cleanItems, cleanBins, hex6, safeImg };
 })();
 if (typeof module !== 'undefined') module.exports = Core;

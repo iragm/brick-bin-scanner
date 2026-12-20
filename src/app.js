@@ -24,9 +24,9 @@ const DB = {
     return new Promise((res, rej) => { const t = this.db.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = res; t.onerror = () => rej(t.error) });
   },
 };
-const KEYS = ['cfg', 'bins', 'lists', 'session', 'stats', 'exc', 'history', 'ui', 'catParts', 'catColors'];
-const DEF = () => ({ cfg: { nextTag: 27, labelMm: 50, count: 1, paper: 'letter' }, bins: {}, lists: [], session: null, stats: {},
-  exc: [], history: [], ui: { tab: 'scan', page: null, assign: null, sel: [] }, catParts: null, catColors: null });
+const KEYS = ['cfg', 'bins', 'lists', 'session', 'stats', 'exc', 'history', 'ui', 'catParts', 'catColors', 'outbox', 'sentRefs'];
+const DEF = () => ({ cfg: { nextTag: 27, labelMm: 50, count: 1, paper: 'letter', endpoint: '', token: '' }, bins: {}, lists: [], session: null, stats: {},
+  exc: [], history: [], ui: { tab: 'scan', page: null, assign: null, sel: [], fresh: [] }, catParts: null, catColors: null, outbox: [], sentRefs: {} });
 let S = DEF();
 const dirty = new Set();
 let flushT = 0;
@@ -37,30 +37,53 @@ function save(...keys) {
 async function flush() {
   clearTimeout(flushT);
   const ks = [...dirty]; dirty.clear();
-  for (const k of ks) { try { await DB.set(k, S[k]) } catch (e) { console.error(e) } }
+  for (const k of ks) {
+    try { await DB.set(k, S[k]) }
+    catch (e) { console.error(e); if (!saveWarned) { saveWarned = true; toast('Not saved: phone storage is full or blocked. Export a backup.') } }
+  }
 }
+let saveWarned = false;
 addEventListener('pagehide', flush);
 document.addEventListener('visibilitychange', () => { if (document.hidden) flush() });
 
 // ---------------- catalog ----------------
-let NAMES = new Map(), COLORS = new Map(Core.BUILTIN_COLORS), INDEX = null;
+let NAMES = new Map(), COLORS = new Map(Core.BUILTIN_COLORS), INDEX = null, BUILTIN = null;
+// Part names ship with the app (parts.json.gz, from Rebrickable with BrickLink
+// numbers) so search by name works without any setup. A BrickLink catalog
+// file loaded in Data › Catalog takes priority.
+let builtinErr = '';
+async function loadBuiltin() {
+  if (typeof DecompressionStream === 'undefined') { builtinErr = 'Part names need a newer browser'; return }
+  try {
+    const r = await fetch('parts.json.gz');
+    if (!r.ok) return;
+    let buf = new Uint8Array(await r.arrayBuffer());
+    if (buf[0] === 0x1f && buf[1] === 0x8b) buf = new Uint8Array(await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+    BUILTIN = JSON.parse(new TextDecoder().decode(buf));
+    loadCatalog(); ver++;
+    if (!$('#results').hidden) showResults();
+    if (mode() === 'assign') drawAssignBar();
+  } catch (e) { console.warn('part names', e); builtinErr = 'Part names did not load' }
+}
 function loadCatalog() {
   NAMES = new Map();
+  if (BUILTIN) for (const [id, n] of BUILTIN) NAMES.set('P|' + id, n);
   if (S.catParts) for (const [t, id, n] of S.catParts) NAMES.set(t + '|' + id, n);
   COLORS = new Map(Core.BUILTIN_COLORS);
-  if (S.catColors) for (const [id, n, h] of S.catColors) COLORS.set(id, { n, h: h || (COLORS.get(id) || {}).h || '888888' });
+  if (S.catColors) for (const [id, n, h] of S.catColors) COLORS.set(+id, { n: String(n), h: Core.hex6(h) || (COLORS.get(+id) || {}).h || '888888' });
   INDEX = null;
 }
 function index() {
-  if (!INDEX) INDEX = (S.catParts || []).map(([t, id, n]) => Core.indexPart(id, n, t));
+  if (!INDEX) { INDEX = []; for (const [k, n] of NAMES) { const j = k.indexOf('|'); INDEX.push(Core.indexPart(k.slice(j + 1), n, k.slice(0, j))) } }
   return INDEX;
 }
 const pname = (t, id) => NAMES.get(t + '|' + id) || '';
 const cname = c => c ? (COLORS.get(c) || {}).n || 'Color ' + c : 'Any color';
-const chex = c => '#' + ((COLORS.get(c) || {}).h || '888888');
+const chex = c => '#' + (Core.hex6((COLORS.get(c) || {}).h) || '888888');
 const IMGT = { P: 'P', M: 'M', S: 'S', G: 'G', B: 'B', C: 'C', I: 'I', O: 'O' };
 function img(t, id, c) {
   const k = IMGT[t] || 'P';
+  id = String(id ?? ''); c = Math.max(0, Math.round(+c) || 0);
   const src = c ? `https://img.bricklink.com/ItemImage/${k}N/${c}/${encodeURIComponent(id)}.png` : `https://img.bricklink.com/ItemImage/${k}L/${encodeURIComponent(id)}.png`;
   const ld = c && k === 'P' ? Core.BL_TO_LDRAW.get(c) : null;
   const alt = ld != null ? `https://cdn.rebrickable.com/media/parts/ldraw/${ld}/${encodeURIComponent(id.toLowerCase())}.png` : '';
@@ -118,10 +141,10 @@ function toast(text, undo, ms = 6000) {
   if (undo) $('#undo').onclick = () => { const u = toastUndo; toastUndo = null; t.hidden = true; u && u() };
   toastT = setTimeout(() => { t.hidden = true; toastUndo = null }, undo ? ms : 2500);
 }
-function confirmBox(title, ok = 'Delete', danger = true) {
+function confirmBox(title, ok = 'Delete', danger = true, cancel = 'Cancel') {
   return new Promise(res => {
     const m = $('#modal'), s = $('#mscrim');
-    m.innerHTML = `<h2>${E(title)}</h2><div class="row2"><button class="btn sec" data-v="0">Cancel</button><button class="btn ${danger ? 'dang' : 'pri'}" data-v="1">${E(ok)}</button></div>`;
+    m.innerHTML = `<h2>${E(title)}</h2><div class="row2"><button class="btn sec" data-v="0">${E(cancel)}</button><button class="btn ${danger ? 'dang' : 'pri'}" data-v="1">${E(ok)}</button></div>`;
     m.hidden = s.hidden = false;
     const done = v => { m.hidden = s.hidden = true; res(v) };
     m.onclick = e => { const b = e.target.closest('[data-v]'); if (b) done(b.dataset.v === '1') };
@@ -145,6 +168,7 @@ function download(name, data, type) {
   a.download = name; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 30000);
 }
+const qtyTxt = it => '×' + it.qty + (it.cond === 'U' ? ' used' : it.cond === 'N' ? ' new' : '');
 const fileName = s => String(s).replace(/[^\w .-]+/g, '').trim().replace(/\s+/g, '-') || 'list';
 const mins = ms => { if (ms < 60000) return ms < 1000 ? '0m' : '<1m'; const m = Math.round(ms / 60000); return m < 60 ? m + 'm' : Math.floor(m / 60) + 'h ' + (m % 60) + 'm' };
 const clock = ms => { const s = Math.round(ms / 1000); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') };
@@ -246,8 +270,9 @@ const Cam = {
   async loop() {
     if (this.busy) return;
     this.busy = true;
+    try {
     const r0 = await reader.ready;
-    if (r0.err) { this.busy = false; return camMsg('Tag reader failed') }
+    if (r0.err) return camMsg('Tag reader failed');
     while (this.stream) {
       await new Promise(r => vid.requestVideoFrameCallback ? vid.requestVideoFrameCallback(() => r()) : requestAnimationFrame(r));
       if (!this.stream || vid.readyState < 2 || !vid.videoWidth) continue;
@@ -261,9 +286,9 @@ const Cam = {
         if (!seenSince.has(g.id)) seenSince.set(g.id, t);
       }
       for (const [id, v] of vis) if (t - v.t > 700) vis.delete(id);
-      layout();
+      try { layout() } catch (e) { console.error(e) }
     }
-    this.busy = false;
+    } finally { this.busy = false }
   },
 };
 function camMsg(text) { $('#camErr').textContent = text; $('#camMsg').hidden = false }
@@ -275,11 +300,28 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // ---------------- overlays ----------------
+// Each tag gets a 100px card mapped onto the tag itself with a perspective
+// transform, so cards never cover other tags and shrink with distance. What a
+// card shows depends on how big the tag is on screen.
 const cards = new Map();
+const BOX = 100, MIN_SIDE = 56;
 function topInset() {
   for (const id of ['#scanBar', '#pickBar', '#assignBar']) { const e = $(id); if (!e.hidden) return e.offsetHeight + 4 }
   return 8;
 }
+// Detector corners come as top-right, top-left, bottom-left, bottom-right of the printed tag.
+const quadOf = c => [c[1], c[0], c[3], c[2]];
+function homography(q) {
+  const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = q;
+  const dx1 = x1 - x2, dx2 = x3 - x2, dy1 = y1 - y2, dy2 = y3 - y2, sx = x0 - x1 + x2 - x3, sy = y0 - y1 + y2 - y3;
+  const den = dx1 * dy2 - dx2 * dy1;
+  let g = 0, h = 0;
+  if (Math.abs(den) > 1e-9) { g = (sx * dy2 - dx2 * sy) / den; h = (dx1 * sy - sx * dy1) / den }
+  const a = x1 - x0 + g * x1, b = x3 - x0 + h * x3, d = y1 - y0 + g * y1, e = y3 - y0 + h * y3;
+  if (![a, b, d, e, g, h, x0, y0].every(Number.isFinite)) return 'scale(0)';
+  return `matrix3d(${a / BOX},${d / BOX},0,${g / BOX},${b / BOX},${e / BOX},0,${h / BOX},0,0,1,0,${x0},${y0},0,1)`;
+}
+const tierOf = side => side < 72 ? 0 : side < 150 ? 1 : 2;
 function layout() {
   const ov = $('#ov'), svg = $('#rings');
   const m = mode();
@@ -291,36 +333,29 @@ function layout() {
   const top = topInset();
   let rings = '';
   for (const [id, el] of cards) if (!vis.has(id)) { el.remove(); cards.delete(id) }
-  const placed = [];
-  const hit = (x, y, w, h) => placed.some(r => x < r[0] + r[2] + 4 && r[0] < x + w + 4 && y < r[1] + r[3] + 4 && r[1] < y + h + 4);
-  const order = [...vis].sort((a, b) => a[1].c[0].y - b[1].c[0].y);
-  for (const [id, v] of order) {
-    const pts = v.c.map(p => [ox + p.x * s, oy + p.y * s]);
-    const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
-    const cx = (Math.min(...xs) + Math.max(...xs)) / 2, y0 = Math.min(...ys), y1 = Math.max(...ys);
-    const cy = (y0 + y1) / 2;
+  for (const [id, v] of vis) try {
+    let q = quadOf(v.c).map(p => [ox + p.x * s, oy + p.y * s]);
+    const cx = q.reduce((t, p) => t + p[0], 0) / 4, cy = q.reduce((t, p) => t + p[1], 0) / 4;
     if (cx < 0 || cx > W || cy < top || cy > H) { const el = cards.get(id); if (el) { el.remove(); cards.delete(id) } continue }
+    const area = Math.abs(q.reduce((t, p, i) => { const n = q[(i + 1) % 4]; return t + p[0] * n[1] - n[0] * p[1] }, 0)) / 2;
+    let side = Math.sqrt(area);
     const st = tagState(id, m);
-    rings += `<polygon points="${pts.map(p => p.join(',')).join(' ')}" fill="none" stroke="#0E1116" stroke-width="7" stroke-linejoin="round"/>` +
-      `<polygon points="${pts.map(p => p.join(',')).join(' ')}" fill="${st.fill || 'none'}" stroke="${st.ring}" stroke-width="${st.w || 3}" stroke-linejoin="round" ${st.dash ? 'stroke-dasharray="8 6"' : ''}/>`;
-    const key = m + ':' + ver;
+    const pts = q.map(p => p.join(',')).join(' ');
+    rings += `<polygon points="${pts}" fill="none" stroke="#0E1116" stroke-width="7" stroke-linejoin="round"/>` +
+      `<polygon points="${pts}" fill="none" stroke="${st.ring}" stroke-width="${st.w || 3}" stroke-linejoin="round" ${st.dash ? 'stroke-dasharray="8 6"' : ''}/>`;
+    // Small tags get a card a little bigger than the tag so it can still be tapped.
+    if (side < MIN_SIDE && side > 1) { const k = MIN_SIDE / side; q = q.map(([x, y]) => [cx + (x - cx) * k, cy + (y - cy) * k]); side = MIN_SIDE }
+    const tier = tierOf(side), key = m + ':' + ver + ':' + tier;
     let el = cards.get(id);
     if (!el) { el = document.createElement('div'); el.dataset.tag = id; ov.appendChild(el); cards.set(id, el) }
     if (el.dataset.k !== key) {
       el.dataset.k = key;
-      const c = card(id, m);
-      el.className = 'oc ' + c.cls;
-      el.innerHTML = c.html;
-      el.hidden = !c.html;
+      const c = card(id, m, tier);
+      el.hidden = !c;
+      if (c) { el.className = 'oc ' + c.cls; el.innerHTML = c.html; el.dataset.act = c.act || ''; el.setAttribute('aria-label', c.label || '') }
     }
-    if (el.hidden) continue;
-    const w = el.offsetWidth, h = el.offsetHeight;
-    const x = Math.max(8, Math.min(W - w - 8, cx - w / 2));
-    const above = y0 - 8 - h, below = Math.min(y1 + 8, H - h - 8);
-    let y = above >= top && !hit(x, above, w, h) ? above : !hit(x, below, w, h) ? below : above >= top ? above : below;
-    placed.push([x, y, w, h]);
-    el.style.transform = `translate(${Math.round(x)}px,${Math.round(y)}px)`;
-  }
+    if (!el.hidden) el.style.transform = homography(q);
+  } catch (e) { console.error(e) }
   svg.innerHTML = rings;
 }
 addEventListener('resize', layout);
@@ -336,53 +371,59 @@ function tagState(id, m) {
   if (its.some(([it]) => it.st === 'open')) return { ring: '#F5C518', w: 5 };
   return { ring: '#3FB950', w: 5, fill: 'rgba(63,185,80,.25)' };
 }
-function card(id, m) {
+// Up to four cells: 1, 2 or 4 across. More than four shows three and "+n".
+function cells(list, render, moreAct) {
+  const n = list.length;
+  const show = n > 4 ? list.slice(0, 3) : list;
+  const g = n === 1 ? 'g1' : n === 2 ? 'g2' : 'g4';
+  let html = show.map(render).join('');
+  if (n > 4) html += `<button class="c more" ${moreAct}>+${n - 3}</button>`;
+  return { g, html };
+}
+function card(id, m, tier) {
+  if (m === 'assign') {
+    const a = S.ui.assign, cur = mapCur(); if (!cur) return null;
+    const b = S.bins[id], here = b && b.parts.some(p => p.t === cur.t && p.id === cur.id && (p.c === 'all' || p.c.includes(cur.c)));
+    return { cls: 'map g1' + (here ? ' here' : ''), act: 'map', label: `Map ${cur.id} to bin ${id}`, html: here ? ICON('check') : 'Map' };
+  }
   if (m === 'scan') {
     const b = S.bins[id];
-    if (!b) return { cls: 'new', html: `<button data-act="bin" data-tag="${id}" style="display:flex;align-items:center;gap:6px;color:inherit;height:100%">${ICON('plus')}New bin <span class="tag">#${id}</span></button>` };
-    let html = `<button data-act="bin" data-tag="${id}" style="display:flex;flex-direction:column;gap:6px;text-align:left;color:inherit">`;
-    if (b.img) html += `<img class="pic" src="${b.img}" alt="">`;
-    const parts = b.parts.slice(0, b.img ? 0 : 3);
-    for (const p of parts) {
+    if (!b || !b.parts.length && !b.img) return { cls: 'new g1', act: 'bin', label: `New bin ${id}`, html: tier ? ICON('plus') : '+' };
+    if (b.img) return { cls: 'g1', act: 'bin', label: `Bin ${id}`, html: `<span class="c"><img class="pic" src="${Core.safeImg(b.img)}" alt=""></span>` };
+    const parts = tier === 0 ? b.parts.slice(0, 1) : b.parts;
+    const r = cells(parts, p => {
       const c = p.c === 'all' ? 0 : p.c[0];
-      html += `<span class="r">${img(p.t, p.id, c)}${E(p.id)}</span>`;
-      html += p.c === 'all' ? `<span class="sm muted">All colors</span>` : `<span style="display:flex;gap:4px;flex-wrap:wrap">${p.c.slice(0, 6).map(c => `<span class="dot" style="background:${chex(c)}"></span>`).join('')}</span>`;
-    }
-    const more = b.parts.length - parts.length;
-    html += `<span class="tag">#${id}${more > 0 ? ` · ${b.parts.length} parts` : ''}</span></button>`;
-    return { cls: 'scan', html };
-  }
-  if (m === 'assign') {
-    const a = S.ui.assign, b = S.bins[id];
-    const has = b && b.parts.some(p => p.t === a.t && p.id === a.id);
-    return { cls: 'here', html: `<button data-act="here" data-tag="${id}" style="color:inherit;display:flex;align-items:center;gap:8px;height:100%">${has ? ICON('check') : ''}#${id}</button>` };
+      return `<span class="c">${img(p.t, p.id, c)}${tier === 2 ? `<span class="n">${E(p.id)}</span>` : ''}${p.c !== 'all' && tier ? `<span class="s" style="background:${chex(c)}"></span>` : ''}</span>`;
+    }, '');
+    return { cls: r.g, act: 'bin', label: `Bin ${id}`, html: r.html };
   }
   const its = binItems(id);
-  if (!its.length) return { cls: '', html: '' };
-  const openIts = its.filter(([it]) => it.st === 'open');
-  if (!openIts.length) return { cls: 'done', html: `<span style="display:flex;align-items:center;gap:6px">${ICON('check')}#${id}</span>` };
-  const multi = S.session.src.length > 1;
-  const room = Math.max(1, Math.min(5, Math.floor((window.innerHeight * 0.45) / 52)));
-  const show = openIts.length > room ? openIts.slice(0, room - 1) : openIts;
-  let html = '';
-  for (const [it, i] of show) {
-    html += `<div class="pr"><button class="pk" data-act="pick" data-i="${i}">${img(it.type, it.id, it.color)}<span>${E(it.id)}</span><span class="dot" style="background:${chex(it.color)}"></span><span class="q">×${it.qty}</span>` +
-      (multi ? `<span class="src" style="background:${SRC_COL[it.src % 6]}">${String.fromCharCode(65 + it.src)}</span>` : '') +
-      `</button><button class="x" data-act="miss" data-i="${i}" aria-label="Not available">${ICON('x')}</button></div>`;
+  if (!its.length) return null;
+  const open = its.filter(([it]) => it.st === 'open');
+  if (!open.length) return { cls: 'done g1', act: '', label: `Bin ${id} done`, html: ICON('check') };
+  if (tier === 0) {
+    const [it, i] = open[0];
+    return open.length === 1
+      ? { cls: 'g1', act: 'pick', label: `Pick ${it.id}`, html: `<span class="c" data-i="${i}">${img(it.type, it.id, it.color)}<span class="q">${it.qty}</span></span>` }
+      : { cls: 'g1', act: 'binlist', label: `${open.length} parts in bin ${id}`, html: `<span class="c">${img(it.type, it.id, it.color)}<span class="q">+${open.length - 1}</span></span>` };
   }
-  if (show.length < openIts.length) html += `<button class="more" data-act="binlist" data-tag="${id}">+${openIts.length - show.length}</button>`;
-  const done = its.length - openIts.length;
-  if (done) html += `<span class="tag" style="padding:0 8px 4px">${done} done</span>`;
-  return { cls: '', html };
+  const multi = S.session.src.length > 1;
+  const r = cells(open, ([it, i]) => `<button class="c" data-act="pick" data-i="${i}" aria-label="Pick ${E(it.id)}">${img(it.type, it.id, it.color)}<span class="q">${E(qtyTxt(it))}</span>` +
+    (tier === 2 ? `<span class="n">${E(it.id)}</span>` : '') + (multi ? `<span class="s" style="background:${SRC_COL[it.src % 6]}"></span>` : '') + `</button>`, 'data-act="binlist"');
+  const x = tier === 2 && open.length === 1 ? `<button class="x" data-act="miss" data-i="${open[0][1]}" aria-label="Not available">${ICON('x')}</button>` : '';
+  return { cls: r.g, act: open.length === 1 ? 'pick' : '', label: `Bin ${id}`, html: r.html + x };
 }
 $('#ov').onclick = e => {
-  const b = e.target.closest('[data-act]'); if (!b) return;
-  const a = b.dataset.act, tag = +b.dataset.tag, i = +b.dataset.i;
+  const card = e.target.closest('.oc'); if (!card) return;
+  const b = e.target.closest('[data-act]');
+  const a = b && b.dataset.act || card.dataset.act; if (!a) return;
+  const tag = +card.dataset.tag;
+  const i = +((b && b.dataset.i) ?? card.querySelector('[data-i]')?.dataset.i);
   if (a === 'bin') open({ t: 'bin', tag });
   else if (a === 'pick') pickItem(i);
   else if (a === 'miss') missItem(i);
   else if (a === 'binlist') binList(tag);
-  else if (a === 'here') hereSheet(tag);
+  else if (a === 'map') mapHere(tag);
 };
 
 // ---------------- scan search ----------------
@@ -403,7 +444,7 @@ function showResults() {
     const b = binOf(h.type, h.id);
     html += `<button data-t="${E(h.type)}" data-id="${E(h.id)}"><span class="th">${img(h.type, h.id, 0)}</span><span style="display:flex;flex-direction:column;flex:1"><b>${E(h.id)}</b><span class="nm">${E(h.name || pname(h.type, h.id))}</span></span><span class="bn">${b != null ? '#' + b : '+'}</span></button>`;
   }
-  r.innerHTML = html || `<div class="muted" style="padding:16px">No match${S.catParts ? '' : ' · load catalog in Data'}</div>`;
+  r.innerHTML = html || `<div class="muted" style="padding:16px">${NAMES.size ? 'No match' : builtinErr ? builtinErr + ' · type a part number' : 'Loading part names…'}</div>`;
   r.hidden = false;
 }
 $('#results').onclick = e => {
@@ -416,32 +457,90 @@ $('#results').onclick = e => {
 };
 document.addEventListener('pointerdown', e => { if (!e.target.closest('#results,#scanBar')) closeResults() });
 
-// ---------------- assign (scan a bin for a part) ----------------
-function startAssign(a) { S.ui.assign = a; save('ui'); closeResults(); draw() }
-function endAssign() { S.ui.assign = null; save('ui'); draw() }
-function drawAssignBar() {
-  const a = S.ui.assign;
-  $('#assignBar').innerHTML = `<div class="l1"><button class="ib" id="aClose" aria-label="Close">${ICON('x')}</button><span class="th">${img(a.t, a.id, a.c)}</span><span style="display:flex;flex-direction:column;flex:1"><b>${E(a.id)}</b><span class="sm muted">${a.c ? E(cname(a.c)) + ' · ' : ''}Scan its bin</span></span></div>`;
-  $('#aClose').onclick = endAssign;
+// ---------------- map mode (scan a bin for each part) ----------------
+// S.ui.assign = {q:[{t,id,cs:[colors],force}], i, total, one, from}. Each part
+// is shown above the camera; tapping Map on a bin puts it there and moves on.
+const unmappedCs = it => it.cs.filter(c => binFor(it.t, it.id, c) == null);
+const needsMap = it => it.force || unmappedCs(it).length > 0;
+function mapCur() {
+  const a = S.ui.assign; if (!a || !a.q) return null;
+  const it = a.q[a.i]; if (!it) return null;
+  const c = unmappedCs(it)[0] ?? it.cs[0] ?? 0;
+  return { t: it.t, id: it.id, c };
 }
-function hereSheet(tag) {
-  const a = S.ui.assign, b = S.bins[tag];
-  const name = pname(a.t, a.id);
-  const sh = sheet(`<div style="display:flex;align-items:center;gap:16px"><span class="th" style="width:96px;height:96px;border-radius:14px">${img(a.t, a.id, a.c)}</span>
-    <span style="display:flex;flex-direction:column;gap:6px"><span class="big">${E(a.id)}</span><span class="muted">${E(name)}</span>
-    ${a.c ? `<span class="chip" style="align-self:flex-start"><span class="dot" style="background:${chex(a.c)}"></span>${E(cname(a.c))}</span>` : ''}</span></div>
-    <div class="li" style="background:var(--bg)"><span class="grow"><b>Bin #${tag}</b></span><span class="muted sm" style="padding-right:8px">${b ? b.parts.length + ' parts' : 'New'}</span></div>
-    <div class="row2"><button class="btn ghost" data-v="later" style="flex:none">Later</button>${a.c ? `<button class="btn sec" data-v="one">${E(cname(a.c))} only</button>` : ''}<button class="btn pri" data-v="all">All colors</button></div>`);
-  sh.onclick = e => {
-    const v = e.target.closest('[data-v]')?.dataset.v; if (!v) return;
-    closeSheet();
-    if (v === 'later') { addExc('unassigned', a); return endAssign() }
-    const before = snap('bins', 'session');
-    const moved = assign(tag, a.t, a.id, v === 'all' ? 'all' : [a.c]);
-    remap();
-    endAssign();
-    toast(`${a.id} → #${tag}${moved.length ? ' (moved from #' + moved.join(', #') + ')' : ''}`, () => restore(before));
-  };
+function startMap(q, from) {
+  q = q.filter(needsMap);
+  if (!q.length) return;
+  S.ui.assign = { q, i: 0, total: q.length, one: false, from };
+  S.ui.page = null;
+  save('ui'); closeResults(); draw();
+}
+function startAssign(a) { startMap([{ t: a.t, id: a.id, cs: [a.c || 0], force: true }], a.from) }
+function endAssign() { S.ui.assign = null; save('ui'); draw() }
+function mapNext() {
+  const a = S.ui.assign;
+  while (a.i < a.q.length && !needsMap(a.q[a.i])) a.i++;
+  if (a.i >= a.q.length) { S.ui.assign = null; save('ui'); draw(); return false }
+  save('ui'); ver++; draw(); return true;
+}
+function mapHere(tag) {
+  const a = S.ui.assign, cur = mapCur(); if (!cur) return;
+  const before = snap('bins', 'session', 'ui');
+  const it = a.q[a.i];
+  const moved = assign(tag, cur.t, cur.id, a.one && cur.c ? [cur.c] : 'all');
+  remap(); buzz();
+  it.force = false;
+  // "Only this color" leaves the part's other colors in the list to map next.
+  if (!unmappedCs(it).length) a.i++;
+  const more = mapNext();
+  toast(`${cur.id} → #${tag}${moved.length ? ' (was #' + moved.join(', #') + ')' : ''}${more ? '' : ' · all mapped'}`, () => restore(before));
+}
+function mapSkip() {
+  const a = S.ui.assign, cur = mapCur(); if (!cur) return;
+  const before = snap('exc', 'ui');
+  const it = a.q[a.i];
+  for (const c of unmappedCs(it).length ? unmappedCs(it) : [cur.c]) addExc('unassigned', { t: cur.t, id: cur.id, c });
+  a.q[a.i].force = false; a.i++;
+  mapNext();
+  toast(`${cur.id} skipped`, () => restore(before));
+}
+function drawAssignBar() {
+  const a = S.ui.assign, cur = mapCur();
+  if (!cur) { S.ui.assign = null; save('ui'); return draw() }
+  const name = pname(cur.t, cur.id);
+  const done = a.i, pct = a.total ? done / a.total * 100 : 0;
+  $('#assignBar').innerHTML = `<div class="l1"><button class="ib" id="aClose" aria-label="Stop mapping">${ICON('x')}</button>
+    <span class="th big">${img(cur.t, cur.id, cur.c)}</span>
+    <span style="display:flex;flex-direction:column;flex:1;min-width:0"><b class="big" style="font-size:20px">${E(cur.id)}</b><span class="sm muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${E(name)}</span></span>
+    ${a.total > 1 ? `<button class="btn ghost" id="aSkip" style="height:44px;flex:none;padding:0 14px">Skip</button>` : ''}</div>
+   <div style="display:flex;align-items:center;gap:8px">${cur.c ? `<button class="chip ${a.one ? '' : 'on'}" data-one="0" style="height:32px">All colors</button><button class="chip ${a.one ? 'on' : ''}" data-one="1" style="height:32px"><span class="dot" style="background:${chex(cur.c)}"></span>${E(cname(cur.c))} only</button>` : ''}
+    ${a.total > 1 ? `<span class="bar6"><i style="width:${pct}%"></i></span><b class="sm">${done}/${a.total}</b>` : ''}</div>`;
+  $('#aClose').onclick = endAssign;
+  if ($('#aSkip')) $('#aSkip').onclick = mapSkip;
+  $('#assignBar').querySelectorAll('[data-one]').forEach(b => b.onclick = () => { a.one = b.dataset.one === '1'; save('ui'); ver++; drawAssignBar(); layout() });
+}
+// Unmapped parts of these lists, one entry per part with its colors.
+function mapQueue(lists) {
+  const m = new Map();
+  for (const l of lists) for (const i of l.items) {
+    if (binFor(i.type, i.id, i.color) != null) continue;
+    const k = i.type + '|' + i.id;
+    const o = m.get(k) || m.set(k, { t: i.type, id: i.id, cs: [] }).get(k);
+    if (!o.cs.includes(i.color)) o.cs.push(i.color);
+  }
+  return [...m.values()].sort((x, y) => x.id.localeCompare(y.id, undefined, { numeric: true }));
+}
+async function offerMap() {
+  const keys = S.ui.fresh || [];
+  if (!keys.length) return;
+  if (S.ui.assign || !$('#modal').hidden || !(mode() === 'data' || mode() === 'nopick')) return;
+  S.ui.fresh = []; save('ui');
+  const lists = S.lists.filter(l => keys.includes(l.key));
+  const q = mapQueue(lists);
+  if (!q.length) return;
+  const n = q.length;
+  if (!await confirmBox(`${lists.length > 1 ? 'These lists contain' : 'This list contains'} ${n} part${n === 1 ? '' : 's'} with no known bin location${n === 1 ? '' : 's'}. Map ${n === 1 ? 'it' : 'them'} now?`, 'Map', false, 'Not now')) return;
+  startMap(q, 'list');
 }
 function addExc(kind, a, note) {
   const k = kind + '|' + a.t + '|' + a.id + '|' + (a.c || 0);
@@ -467,9 +566,9 @@ function startPick(keys) {
   const lists = S.lists.filter(l => keys.includes(l.key));
   if (!lists.length) return;
   const items = [];
-  lists.forEach((l, src) => { for (const i of l.items) items.push({ type: i.type, id: i.id, color: i.color, qty: i.qty, src, st: 'open', bin: binFor(i.type, i.id, i.color) }) });
+  lists.forEach((l, src) => { for (const i of l.items) items.push({ type: i.type, id: i.id, color: i.color, qty: i.qty, ...(i.cond ? { cond: i.cond } : {}), src, st: 'open', bin: binFor(i.type, i.id, i.color) }) });
   items.sort((a, b) => (a.bin ?? 1e9) - (b.bin ?? 1e9));
-  S.session = { at: now(), last: now(), active: 0, src: lists.map(l => ({ key: l.key, name: l.name })), items, est: 0, choice: {} };
+  S.session = { at: now(), last: now(), active: 0, src: lists.map(l => ({ key: l.key, name: l.name, ref: l.ref ?? null })), items, est: 0, choice: {} };
   S.session.est = estimate(items);
   seenSince.clear();
   save('session'); go('pick');
@@ -509,9 +608,13 @@ function drawPickBar() {
   const left = estimate(todo.filter(i => i.bin != null));
   $('#pickBar').innerHTML = `<div class="l1"><span style="flex:1;display:flex;align-items:center;gap:6px;min-width:0"><b style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${E(s.src[0].name)}</b>${s.src.length > 1 ? `<span class="chip" style="height:24px;padding:0 6px">+${s.src.length - 1}</span>` : ''}</span>
    ${un ? `<button class="ib" id="pUn" aria-label="${un} parts without a bin" style="position:relative;color:var(--warn)">${ICON('warn')}<span class="badge" style="position:absolute;top:-6px;right:-6px">${un}</span></button>` : ''}
-   <button class="btn pri" id="pFin" style="height:44px">Finish</button></div>
+   <button class="ib" id="pDis" aria-label="Discard pick">${ICON('trash')}</button><button class="btn pri" id="pFin" style="height:44px">Finish</button></div>
    <div style="display:flex;align-items:center;gap:10px"><span class="bar6"><i style="width:${its.length ? done / its.length * 100 : 0}%"></i></span><b class="sm">${done}/${its.length}</b><span class="sm muted">${mins(s.active)} · ~${mins(left)}</span></div>`;
   $('#pFin').onclick = finish;
+  $('#pDis').onclick = async () => {
+    if (!await confirmBox('Discard this pick? Nothing is sent and the lists stay.', 'Discard')) return;
+    S.session = null; save('session'); go('data');
+  };
   if (un) $('#pUn').onclick = () => open({ t: 'unassigned' });
 }
 function drawNoPick() {
@@ -520,6 +623,7 @@ function drawNoPick() {
     ${s && s.done ? `<button class="btn pri" id="npRep">Report</button>` : `<span class="muted">No pick running</span><button class="btn sec" id="npData">Choose lists</button>`}</div>`;
   if ($('#npData')) $('#npData').onclick = () => go('data');
   if ($('#npRep')) $('#npRep').onclick = () => open({ t: 'report' });
+  if ((S.ui.fresh || []).length) setTimeout(offerMap, 0);
 }
 async function finish() {
   const s = S.session, todo = s.items.filter(i => i.st === 'open');
@@ -530,12 +634,12 @@ async function finish() {
     else if (it.st === 'missing') addExc('missing', { t: it.type, id: it.id, c: it.color }, '#' + it.bin);
   }
   s.done = now();
-  save('session'); open({ t: 'report' });
+  save('session'); queueResults(s); open({ t: 'report' });
 }
 function binList(tag) {
   const its = binItems(tag).filter(([it]) => it.st === 'open');
   const sh = sheet(`<div class="hd"><h1>#${tag}</h1></div><div class="list">${its.map(([it, i]) =>
-    `<div class="mrow"><button class="pk" data-act="pick" data-i="${i}" style="flex:1;display:flex;align-items:center;gap:10px;text-align:left;height:44px"><span class="th">${img(it.type, it.id, it.color)}</span><b>${E(it.id)}</b><span class="dot" style="background:${chex(it.color)}"></span><span class="muted">×${it.qty}</span></button><button class="ib" data-act="miss" data-i="${i}" aria-label="Not available">${ICON('x')}</button></div>`).join('')}</div>`);
+    `<div class="mrow"><button class="pk" data-act="pick" data-i="${i}" style="flex:1;display:flex;align-items:center;gap:10px;text-align:left;height:44px"><span class="th">${img(it.type, it.id, it.color)}</span><b>${E(it.id)}</b><span class="dot" style="background:${chex(it.color)}"></span><span class="muted">${E(qtyTxt(it))}</span></button><button class="ib" data-act="miss" data-i="${i}" aria-label="Not available">${ICON('x')}</button></div>`).join('')}</div>`);
   sh.onclick = e => {
     const b = e.target.closest('[data-act]'); if (!b) return;
     closeSheet();
@@ -547,7 +651,7 @@ function binList(tag) {
 function drawPage() {
   const p = S.ui.page, f = $('#full');
   f.scrollTop = 0;
-  ({ bin: pageBin, report: pageReport, unassigned: pageUnassigned, exc: pageExc, slot: pageSlot, cat: pageCat, reports: pageReports })[p.t](f, p);
+  ({ bin: pageBin, report: pageReport, unassigned: pageUnassigned, exc: pageExc, slot: pageSlot, cat: pageCat, reports: pageReports, server: pageServer })[p.t](f, p);
 }
 const head = (title, extra = '') => `<div class="hd"><button class="ib" data-back aria-label="Back">${ICON('back')}</button><h1>${title}</h1>${extra}</div>`;
 $('#full').addEventListener('click', e => { if (e.target.closest('[data-back]')) back() });
@@ -567,7 +671,7 @@ function pageBin(f, p) {
       <button class="chip" data-addc="${k}" aria-label="Add color" style="border:1px dashed #56616E;background:none;width:36px;justify-content:center;padding:0">${ICON('plus')}</button></div>
     </div>`).join('')}</div>
    <div class="card" style="display:flex;align-items:center;gap:12px;padding:10px 12px">
-    ${b.img ? `<img src="${b.img}" alt="" style="width:72px;height:54px;border-radius:8px;object-fit:cover">` : `<span class="th" style="width:72px;height:54px">${ICON('cam')}</span>`}
+    ${b.img ? `<img src="${Core.safeImg(b.img)}" alt="" style="width:72px;height:54px;border-radius:8px;object-fit:cover">` : `<span class="th" style="width:72px;height:54px">${ICON('cam')}</span>`}
     <span class="muted" style="flex:1">Bin image</span>
     ${b.img ? `<button class="ib" id="bImgRm" aria-label="Remove image">${ICON('x')}</button>` : ''}
     <label class="ib" aria-label="Take photo" style="cursor:pointer">${ICON('cam')}<input id="bImg" type="file" accept="image/*" capture="environment" hidden></label></div>
@@ -615,7 +719,7 @@ function colorPicker(tag, k) {
   const all = [...COLORS.entries()].sort((a, b) => a[1].n.localeCompare(b[1].n));
   const sel = new Set(pt.c === 'all' ? [] : pt.c);
   const render = (q = '') => all.filter(([, v]) => v.n.toLowerCase().includes(q.toLowerCase())).map(([id, v]) =>
-    `<button class="li" data-c="${id}" style="min-height:48px"><span class="dot" style="background:#${v.h}"></span><span class="grow">${E(v.n)}</span>${sel.has(id) ? `<span style="color:var(--acc);padding-right:8px">${ICON('check')}</span>` : ''}</button>`).join('');
+    `<button class="li" data-c="${id}" style="min-height:48px"><span class="dot" style="background:#${Core.hex6(v.h) || '888888'}"></span><span class="grow">${E(v.n)}</span>${sel.has(id) ? `<span style="color:var(--acc);padding-right:8px">${ICON('check')}</span>` : ''}</button>`).join('');
   sheet(`<input id="cq" type="search" placeholder="Color" autocomplete="off"><div class="list" id="cl" style="max-height:50vh;overflow:auto">${render()}</div><button class="btn pri" id="cOk">Done</button>`, () => {
     if (sel.size) { pt.c = []; assign(tag, pt.t, pt.id, [...sel]) } else assign(tag, pt.t, pt.id, 'all');
     remap(); ver++; drawPage();
@@ -628,7 +732,7 @@ function colorPicker(tag, k) {
 function pageUnassigned(f) {
   const s = S.session;
   const its = s.items.map((it, i) => [it, i]).filter(([it]) => it.st === 'open' && it.bin == null);
-  f.innerHTML = head('No bin') + `<div class="list">${its.map(([it, i]) => `
+  f.innerHTML = head('No bin', its.length > 1 ? `<button class="btn pri" id="uAll" style="height:44px">Map all</button>` : '') + `<div class="list">${its.map(([it, i]) => `
    <div class="mrow"><button data-a="${i}" style="flex:1;display:flex;align-items:center;gap:10px;text-align:left;min-height:44px"><span class="th">${img(it.type, it.id, it.color)}</span>
     <span style="display:flex;flex-direction:column"><b>${E(it.id)} <span class="muted" style="font-weight:500">×${it.qty}</span></b><span class="sm muted">${E(cname(it.color))}${pname(it.type, it.id) ? ' · ' + E(pname(it.type, it.id)) : ''}</span></span></button>
     <button class="ib" data-m="${i}" aria-label="Not available">${ICON('x')}</button></div>`).join('') || '<span class="muted">All parts have bins</span>'}</div>`;
@@ -637,6 +741,7 @@ function pageUnassigned(f) {
     if (b.dataset.a != null) { const it = s.items[+b.dataset.a]; S.ui.page = null; startAssign({ t: it.type, id: it.id, c: it.color, from: 'pick' }) }
     else { missItem(+b.dataset.m); drawPage() }
   };
+  if ($('#uAll')) $('#uAll').onclick = () => startMap(mapQueue([{ items: its.map(([it]) => it) }]), 'pick');
 }
 
 function pageReport(f) {
@@ -660,10 +765,11 @@ function pageReport(f) {
     <div class="mrow"><span class="th" style="width:36px;height:36px">${img(it.type, it.id, it.color)}</span>
      <a href="https://www.bricklink.com/v2/catalog/catalogitem.page?${it.type}=${encodeURIComponent(it.id)}${it.color ? '&C=' + it.color : ''}#T=P" target="_blank" rel="noopener" style="display:flex;flex-direction:column;flex:1;color:inherit;text-decoration:none"><b style="font-size:13px">${E(it.id)} <span class="muted" style="font-weight:500">×${it.qty}</span></b><span class="sm muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${E(cname(it.color))}</span></a>
 </div>`).join('')}</div>` : ''}
+   ${s.src.some(x => x.ref != null) ? `<div class="sm muted" id="rSync" style="display:flex;align-items:center;gap:6px">${ICON('sync')}${sentState(s)}</div>` : ''}
    <div class="row2" style="margin-top:auto">${miss.length ? `<button class="btn pri" id="rXml">XML · ${miss.length}</button><button class="btn sec" id="rCsv">CSV · ${miss.length}</button>` : ''}
     <button class="btn ghost" id="rFill" style="${miss.length ? 'flex:none' : ''}" aria-label="Wanted list with picked quantities filled">${ICON('down')}${miss.length ? '' : 'Filled XML'}</button></div>`;
   const name = fileName(s.src.map(x => x.name).join('+'));
-  const missing = () => Core.mergeItems(miss.map(([it]) => ({ type: it.type, id: it.id, color: it.color, qty: it.qty })));
+  const missing = () => Core.mergeItems(miss.map(([it]) => ({ type: it.type, id: it.id, color: it.color, qty: it.qty, ...(it.cond ? { cond: it.cond } : {}) })));
   if ($('#rXml')) $('#rXml').onclick = () => download(`missing-${name}.xml`, Core.wantedXml(missing()), 'application/xml');
   if ($('#rCsv')) $('#rCsv').onclick = () => download(`missing-${name}.csv`, 'Type,Part,Name,Color ID,Color,Quantity\n' + missing().map(it => `${it.type},${it.id},"${pname(it.type, it.id).replace(/"/g, '""')}",${it.color},"${cname(it.color)}",${it.qty}`).join('\n') + '\n', 'text/csv');
   $('#rFill').onclick = () => s.src.forEach((src, k) => {
@@ -717,6 +823,7 @@ function pageSlot(f) {
 function pageCat(f) {
   const n = S.catParts ? S.catParts.length : 0, c = S.catColors ? S.catColors.length : 0;
   f.innerHTML = head('Catalog') + `
+   <div class="li"><span class="grow"><b>Built in</b><span class="sm muted">${BUILTIN ? BUILTIN.length.toLocaleString() + ' parts · Rebrickable' : 'Not loaded'}</span></span></div>
    <a class="li" href="https://www.bricklink.com/catalogDownload.asp" target="_blank" rel="noopener"><span class="grow"><b>BrickLink catalog download</b><span class="sm muted">Parts and Colors, tab-delimited</span></span>${ICON('ext')}</a>
    <label class="drop">${ICON('down')}<span>Parts file${n ? ` · ${n.toLocaleString()}` : ''}</span><input type="file" id="cP" accept=".txt,.tsv,.csv,.xml"></label>
    <label class="drop">${ICON('down')}<span>Colors file${c ? ` · ${c}` : ''}</span><input type="file" id="cC" accept=".txt,.tsv,.csv,.xml"></label>
@@ -743,19 +850,21 @@ function drawData() {
   const est = estimate(chosen.flatMap(l => l.items.map(i => ({ bin: binFor(i.type, i.id, i.color) }))));
   const running = S.session && !S.session.done;
   v.innerHTML = `<div class="stack">
+   ${hasServer() ? `<div class="li" id="dSync"></div>` : ''}
    <label class="drop">${ICON('down')}<span>Open .xml / .io</span><input type="file" id="dFile" accept=".xml,.io,application/xml,text/xml" multiple></label>
    ${prog ? `<div class="card" style="padding:12px;display:flex;flex-direction:column;gap:8px"><div style="display:flex"><b style="flex:1">${E(prog.name)}</b><span class="muted">${Math.round(prog.p * 100)}%</span></div><span class="bar6"><i style="width:${prog.p * 100}%"></i></span></div>` : ''}
    ${S.lists.length ? `<div class="list"><span class="lbl">Lists</span>${S.lists.map(l => `
     <div class="li" style="padding-left:0"><label style="display:flex;align-items:center;gap:12px;flex:1;min-height:52px;padding-left:14px;cursor:pointer"><input type="checkbox" data-sel="${l.key}" ${sel.has(l.key) ? 'checked' : ''}>
      <span class="grow"><b>${E(l.name)}</b><span class="sm muted">${l.items.length} lots · ${ago(l.at)}${l.unmapped && l.unmapped.length ? ' · ' + l.unmapped.length + ' unknown colors' : ''}</span></span></label>
-     <button class="ib" style="border:0;background:none" data-send="${l.key}" aria-label="Phone link">${ICON('phone')}</button>
-     <button class="ib" style="border:0;background:none" data-del="${l.key}" aria-label="Remove ${E(l.name)}">${ICON('x')}</button></div>`).join('')}</div>` : ''}
+     ${l.fmt === 'server' ? `<span class="ib muted" style="border:0;background:none" aria-label="From server">${ICON('sync')}</span>` : `<button class="ib" style="border:0;background:none" data-send="${l.key}" aria-label="Phone link">${ICON('phone')}</button>
+     <button class="ib" style="border:0;background:none" data-del="${l.key}" aria-label="Remove ${E(l.name)}">${ICON('x')}</button>`}</div>`).join('')}</div>` : ''}
    ${running ? `<button class="btn pri" id="dResume">Resume pick</button>` : chosen.length ? `<button class="btn pri" id="dStart">Start pick · ${chosen.length}<span style="font-weight:600;opacity:.75;font-size:13px">~${mins(est)}</span></button>` : ''}
    <div class="list">
     <button class="li" data-pg="exc">${ICON('warn')}<span class="grow"><b>Exceptions</b></span>${S.exc.length ? `<span class="badge">${S.exc.length}</span>` : ''}${ICON('next')}</button>
     <button class="li" data-pg="slot">${ICON('swap')}<span class="grow"><b>Slotting</b></span>${ICON('next')}</button>
     <button class="li" data-pg="reports">${ICON('list')}<span class="grow"><b>Reports</b></span><span class="sm muted">${S.history.length || ''}</span>${ICON('next')}</button>
     <button class="li" data-pg="cat">${ICON('book')}<span class="grow"><b>Catalog</b></span><span class="sm muted">${S.catParts ? S.catParts.length.toLocaleString() : 'Not loaded'}</span>${ICON('next')}</button>
+    <button class="li" data-pg="server">${ICON('sync')}<span class="grow"><b>Server</b></span><span class="sm muted">${hasServer() ? E(host()) : 'Off'}</span>${ICON('next')}</button>
    </div>
    <div class="list"><span class="lbl">Backup · ${Object.keys(S.bins).length} bins</span><div class="row2"><button class="btn sec" id="dExp">Export</button><label class="btn ghost" style="flex:1;cursor:pointer;color:var(--ink)">Restore<input type="file" id="dImp" accept=".json,application/json" hidden></label></div></div>
   </div>`;
@@ -767,13 +876,19 @@ function drawData() {
   if ($('#dStart')) $('#dStart').onclick = () => startPick([...sel]);
   if ($('#dResume')) $('#dResume').onclick = () => go('pick');
   $('#dExp').onclick = exportAll;
+  if (hasServer()) { drawSync(); if (!sync.busy && now() - sync.at > 30000) pull() }
+  if ((S.ui.fresh || []).length) setTimeout(offerMap, 0);
   $('#dImp').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) restoreAll(f) };
 }
+const newKey = () => now().toString(36) + Math.random().toString(36).slice(2, 6);
 function addList(name, fmt, items, unmapped) {
-  const key = now().toString(36) + Math.random().toString(36).slice(2, 6);
-  S.lists.unshift({ key, name, fmt, at: now(), items, unmapped: unmapped || [] });
+  for (const i of items) if (i && i.ldraw != null) addExc('color', { t: i.type, id: String(i.id), c: 0 }, 'LDraw color ' + (+i.ldraw));
+  items = Core.mergeItems(Core.cleanItems(items));
+  name = String(name || 'List').slice(0, 120);
+  const key = newKey();
+  S.lists.unshift({ key, name, fmt, at: now(), items, unmapped: Array.isArray(unmapped) ? unmapped.slice(0, 500).map(String) : [] });
+  S.ui.fresh = [...(S.ui.fresh || []), key];
   S.ui.sel = [...new Set([key, ...S.ui.sel])];
-  for (const i of items) if (i.ldraw != null) addExc('color', { t: i.type, id: i.id, c: 0 }, 'LDraw color ' + i.ldraw);
   save('lists', 'ui');
 }
 function readFile(file, asBuf, onp) {
@@ -815,9 +930,11 @@ async function sendSheet(l) {
   $('#sCopy').onclick = async () => { try { await navigator.clipboard.writeText(url); $('#sCopy').textContent = 'Copied' } catch (e) { $('#sCopy').textContent = 'Failed' } };
   if ($('#sShare')) $('#sShare').onclick = () => navigator.share({ title: l.name, url }).catch(() => {});
 }
+const framed = (() => { try { return window.top !== window.self } catch (e) { return true } })();
 async function hashImport() {
   const m = location.hash.match(/^#import=([\w-]+)/);
   if (!m) return;
+  if (framed) return history.replaceState(null, '', location.pathname + location.search);
   history.replaceState(null, '', location.pathname + location.search);
   try {
     const o = await Core.unpack(m[1]);
@@ -829,16 +946,211 @@ async function hashImport() {
 async function exportAll() {
   await flush();
   const data = {}; for (const k of KEYS) data[k] = S[k];
+  data.cfg = { ...S.cfg, token: '' }; // the server token stays on this phone
   download(`bin-scanner-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify({ app: 'lego-bin-scanner', v: 1, at: new Date().toISOString(), data }), 'application/json');
+}
+// Backups are files from outside too: everything is cleaned before use.
+function cleanData(d) {
+  const D = DEF(), o = {};
+  const str = (v, n) => String(v ?? '').slice(0, n);
+  const item = i => { const c = Core.cleanItem(i); if (!c) return null; c.st = ['open', 'picked', 'missing'].includes(i.st) ? i.st : 'open';
+    c.src = Math.max(0, Math.round(+i.src) || 0); c.bin = Number.isInteger(i.bin) && i.bin >= 0 && i.bin <= 586 ? i.bin : null;
+    if (Number.isFinite(+i.dur)) c.dur = +i.dur; if (Number.isFinite(+i.t)) c.t = +i.t; return c };
+  const session = x => {
+    if (!x || typeof x !== 'object' || !Array.isArray(x.items) || !Array.isArray(x.src)) return null;
+    return { at: +x.at || now(), last: +x.last || now(), active: +x.active || 0, est: +x.est || 0, done: x.done ? +x.done : undefined, choice: {},
+      src: x.src.slice(0, 50).map(v => ({ key: /^[\w-]{1,40}$/.test(v && v.key) ? v.key : newKey(), name: str(v && v.name, 120), ref: v && v.ref != null ? str(v.ref, 200) : null, sent: !!(v && v.sent) })),
+      items: x.items.map(item).filter(Boolean) };
+  };
+  o.bins = Core.cleanBins(d.bins);
+  o.lists = (Array.isArray(d.lists) ? d.lists : []).map(l => l && typeof l === 'object' ? { key: /^[\w-]{1,40}$/.test(l.key) ? l.key : newKey(), name: str(l.name, 120) || 'List',
+    fmt: ['xml', 'io', 'server'].includes(l.fmt) ? l.fmt : 'xml', ref: l.ref != null ? str(l.ref, 200) : undefined, at: +l.at || now(),
+    items: Core.cleanItems(l.items), unmapped: [] } : null).filter(l => l && l.items.length);
+  o.session = session(d.session);
+  o.history = (Array.isArray(d.history) ? d.history : []).map(session).filter(Boolean).slice(0, 20);
+  o.stats = {};
+  for (const [k, v] of Object.entries(d.stats && typeof d.stats === 'object' ? d.stats : {})) if (+k >= 0 && +k <= 586 && v) o.stats[+k] = { n: +v.n || 0, ms: +v.ms || 0, picks: +v.picks || 0 };
+  o.exc = (Array.isArray(d.exc) ? d.exc : []).map(x => { const c = Core.cleanItem({ type: x && x.t, id: x && x.id, color: x && x.c }); return c && { k: str(x.k, 200), kind: ['unassigned', 'missing', 'color'].includes(x.kind) ? x.kind : 'missing', t: c.type, id: c.id, c: c.color, note: str(x.note, 60), at: +x.at || now() } }).filter(Boolean);
+  o.catParts = Array.isArray(d.catParts) ? d.catParts.map(r => Array.isArray(r) && [Core.cleanItem({ type: r[0], id: r[1] }), str(r[2], 200)]).filter(r => r && r[0]).map(([c, n]) => [c.type, c.id, n]) : null;
+  o.catColors = Array.isArray(d.catColors) ? d.catColors.map(r => Array.isArray(r) ? [Math.max(0, Math.round(+r[0]) || 0), str(r[1], 60), Core.hex6(r[2])] : null).filter(r => r && r[1]) : null;
+  const c = d.cfg && typeof d.cfg === 'object' ? d.cfg : {};
+  o.cfg = { ...D.cfg, nextTag: Math.min(587, Math.max(0, Math.round(+c.nextTag) || D.cfg.nextTag)), labelMm: Math.min(180, Math.max(10, Math.round(+c.labelMm) || 50)),
+    count: Math.min(587, Math.max(1, Math.round(+c.count) || 1)), paper: c.paper === 'a4' ? 'a4' : 'letter', endpoint: str(c.endpoint, 500), token: str(c.token, 500) };
+  o.ui = D.ui;
+  o.outbox = []; o.sentRefs = {};
+  return o;
 }
 async function restoreAll(file) {
   let o;
-  try { o = JSON.parse(await file.text()); if (o.app !== 'lego-bin-scanner') throw 0 } catch (e) { return toast('Not a backup file') }
-  const nb = Object.keys(o.data.bins || {}).length;
+  try { o = JSON.parse(await file.text()); if (!o || o.app !== 'lego-bin-scanner' || !o.data || typeof o.data !== 'object') throw 0 } catch (e) { return toast('Not a backup file') }
+  const d = cleanData(o.data), nb = Object.keys(d.bins).length;
   if (!await confirmBox(`Replace everything with ${nb} bins from backup?`, 'Replace')) return;
-  const d = DEF();
-  for (const k of KEYS) { S[k] = o.data[k] ?? d[k]; dirty.add(k) }
-  await flush(); loadCatalog(); relook(); draw(); toast('Restored');
+  // The server connection is only changed if you say so; backups have no token.
+  const keepServer = { endpoint: S.cfg.endpoint, token: S.cfg.token, outbox: S.outbox };
+  let useBackupServer = false;
+  if (d.cfg.endpoint && d.cfg.endpoint !== keepServer.endpoint) {
+    try { Core.apiUrl(d.cfg.endpoint, ''); useBackupServer = await confirmBox(`Also connect to ${new URL(d.cfg.endpoint).host}?`, 'Connect', false, 'No') } catch (e) {}
+  }
+  for (const k of KEYS) { S[k] = d[k]; dirty.add(k) }
+  if (useBackupServer) S.cfg.token = d.cfg.token || ''; else { S.cfg.endpoint = keepServer.endpoint; S.cfg.token = keepServer.token }
+  S.outbox = keepServer.outbox; S.sentRefs = {};
+  await flush(); loadCatalog(); relook(); remap(); ver++; draw(); toast('Restored');
+}
+
+// ---------------- server ----------------
+// Optional. A server lists what to pick (GET /lists) and gets what happened
+// (POST /results). The contract is in the README; the scanner knows nothing
+// about BrickLink or any other site.
+const sync = { busy: false, at: 0, err: '', p: null };
+const hasServer = () => !!S.cfg.endpoint;
+const host = () => { try { return new URL(S.cfg.endpoint).host } catch (e) { return S.cfg.endpoint } };
+// Calls go to the server given (default: the connected one), so a reply or
+// result can never cross over to a different server.
+async function api(path, body, ep = S.cfg.endpoint, tok = S.cfg.token) {
+  const h = { Accept: 'application/json' };
+  if (tok) h.Authorization = 'Bearer ' + tok;
+  if (body) h['Content-Type'] = 'application/json';
+  let r;
+  try {
+    r = await fetch(Core.apiUrl(ep, path), { method: body ? 'POST' : 'GET', headers: h, body: body ? JSON.stringify(body) : undefined,
+      cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout ? AbortSignal.timeout(30000) : undefined });
+  } catch (e) { throw Object.assign(new Error(navigator.onLine === false ? 'Offline' : 'No reply'), { status: 0 }) }
+  if (r.status === 401 || r.status === 403) throw Object.assign(new Error('Token refused'), { status: r.status });
+  const t = await r.text();
+  if (!r.ok) { let m = ''; try { m = String(JSON.parse(t).error || '') } catch (e) {} throw Object.assign(new Error(m ? m.slice(0, 200) : 'Server ' + r.status), { status: r.status }) }
+  if (r.status === 204 || !t) return null;
+  try { return JSON.parse(t) } catch (e) { throw new Error('Reply is not JSON') }
+}
+// Outbox entries: {to: server address, body}. Old entries without "to" belong to the current server.
+const outboxNow = () => S.outbox.map(x => x && x.body ? x : { to: S.cfg.endpoint, body: x });
+function queueResults(s) {
+  S.outbox = outboxNow();
+  s.src.forEach((src, k) => {
+    if (src.ref == null) return;
+    S.outbox = S.outbox.filter(x => !(x.to === S.cfg.endpoint && x.body.ref === src.ref));
+    S.outbox.push({ to: S.cfg.endpoint, body: Core.resultsBody(s, k) });
+    src.sent = false;
+    S.sentRefs[src.ref] = now();
+  });
+  // Finished server lists are done: take them off now rather than at the next refresh.
+  const doneKeys = new Set(s.src.filter(x => x.ref != null).map(x => x.key));
+  S.lists = S.lists.filter(l => !(l.fmt === 'server' && doneKeys.has(l.key)));
+  S.ui.sel = S.ui.sel.filter(k => !doneKeys.has(k));
+  save('outbox', 'session', 'sentRefs', 'lists', 'ui');
+  if (hasServer()) pushOutbox().then(() => {}, () => {});
+}
+let pushing = null;
+function pushOutbox() {
+  if (pushing) return pushing;
+  const run = async () => {
+    await null; // never finish synchronously, or the lock below is never released
+    try {
+      S.outbox = outboxNow();
+      for (;;) {
+        const x = S.outbox.find(x => x.to === S.cfg.endpoint);
+        if (!x || !hasServer()) break;
+        try { await api('/results', x.body, x.to) }
+        catch (e) {
+          // A server that rejects this result for good (bad request) would block the rest forever: drop it, say so.
+          if (!(e.status >= 400 && e.status < 500 && ![401, 403, 408, 425, 429].includes(e.status))) throw e;
+          toast(`${x.body.name}: server refused the result (${e.message})`);
+        }
+        S.outbox = S.outbox.filter(y => y !== x);
+        for (const s of [S.session, ...S.history]) if (s) for (const v of s.src) if (v.ref === x.body.ref && s.done && Date.parse(x.body.finished) === s.done) v.sent = true;
+        save('outbox', 'session', 'history');
+      }
+    } finally { drawSync(); const r = $('#rSync'); if (r && S.session) r.innerHTML = ICON('sync') + sentState(S.session) }
+  };
+  pushing = run().finally(() => { pushing = null });
+  return pushing;
+}
+function sentState(s) {
+  const refs = s.src.filter(x => x.ref != null);
+  if (refs.every(x => x.sent)) return 'Sent';
+  if (!s.done) return 'Sends on finish';
+  return hasServer() ? 'Queued · retries' : 'Queued · no server';
+}
+function pull() {
+  if (!hasServer()) return Promise.resolve();
+  if (sync.p) return sync.p;
+  sync.p = pullNow().finally(() => { sync.p = null });
+  return sync.p;
+}
+async function pullNow() {
+  const ep = S.cfg.endpoint, tok = S.cfg.token;
+  sync.busy = true; sync.err = ''; drawSync();
+  try {
+    await pushOutbox().catch(e => { sync.err = 'Results: ' + e.message });
+    const got = Core.parseRemote(await api('/lists', null, ep, tok));
+    if (S.cfg.endpoint !== ep) throw new Error('Server changed');  // disconnected or switched meanwhile: drop this reply
+    // Just finished here: the server may not have caught up yet, so don't bring it back for a few minutes.
+    for (const [r, t] of Object.entries(S.sentRefs)) if (now() - t > 10 * 60000) delete S.sentRefs[r];
+    const recent = got.filter(g => !S.sentRefs[g.ref]);
+    // Lists the server no longer sends go away, unless a pick is using them.
+    const keep = new Set(S.session && !S.session.done ? S.session.src.map(x => x.key) : []);
+    const refs = new Set(recent.map(g => g.ref));
+    const old = new Map(S.lists.filter(l => l.fmt === 'server').map(l => [l.ref, l]));
+    S.lists = S.lists.filter(l => l.fmt !== 'server' || refs.has(l.ref) || keep.has(l.key));
+    const add = [];
+    for (const g of recent) {
+      const o = old.get(g.ref);
+      if (o) { if (!keep.has(o.key)) { o.items = g.items; o.name = g.name } }
+      else add.push({ key: newKey(), name: g.name, fmt: 'server', ref: g.ref, at: now(), items: g.items, unmapped: [] });
+    }
+    S.lists.unshift(...add);
+    S.ui.fresh = [...(S.ui.fresh || []), ...add.map(l => l.key)];
+    S.ui.sel = S.ui.sel.filter(k => S.lists.some(l => l.key === k));
+    save('lists', 'ui', 'sentRefs');
+    sync.at = now();
+    if (add.length && S.ui.tab !== 'data') toast(`${add.length} new from ${host()}`);
+  } catch (e) { if (S.cfg.endpoint === ep) { sync.err = e.message; sync.at = now() } }
+  sync.busy = false;
+  if (mode() === 'data') drawData(); else drawSync();
+}
+function drawSync() {
+  const el = $('#dSync'); if (!el) return;
+  const q = outboxNow().filter(x => x.to === S.cfg.endpoint).length;
+  el.innerHTML = `<span class="grow"><b>${E(host())}</b><span class="sm" style="color:${sync.err ? 'var(--warn)' : 'inherit'}">${sync.busy ? '…' : sync.err ? E(sync.err) : sync.at ? '<span class="muted">' + ago(sync.at) + '</span>' : ''}${q ? ` <span class="muted">· ${q} to send</span>` : ''}</span></span>
+   <button class="ib" id="dPull" aria-label="Refresh" ${sync.busy ? 'disabled' : ''}>${ICON('sync')}</button>`;
+  $('#dPull').onclick = () => pull();
+}
+function pageServer(f) {
+  const c = S.cfg;
+  f.innerHTML = head('Server') + `
+   <input id="sUrl" type="url" inputmode="url" placeholder="https://" value="${E(c.endpoint)}" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Server address">
+   <input id="sTok" type="password" placeholder="Token" value="${E(c.token)}" autocomplete="off" aria-label="Token">
+   <div id="sMsg" class="sm" style="min-height:20px"></div>
+   <div class="row2">${c.endpoint ? `<button class="btn ghost" id="sOff" style="flex:none">Disconnect</button>` : ''}<button class="btn pri" id="sOk">Connect</button></div>
+   <a class="li" href="https://github.com/iragm/brick-bin-scanner/blob/main/bricklink-worker/README.md" target="_blank" rel="noopener"><span class="grow"><b>BrickLink store orders</b><span class="sm muted">Setup, about 10 minutes</span></span>${ICON('ext')}</a>`;
+  const msg = (t, bad) => { const m = $('#sMsg'); m.textContent = t; m.style.color = bad ? 'var(--warn)' : '' };
+  $('#sOk').onclick = async () => {
+    const url = $('#sUrl').value.trim().replace(/\/+$/, ''), tok = $('#sTok').value.trim();
+    try { Core.apiUrl(url, '') } catch (e) { return msg(e.message, 1) }
+    const before = { endpoint: c.endpoint, token: c.token };
+    c.endpoint = url; c.token = tok; save('cfg');
+    msg('…'); if (sync.p) await sync.p; sync.at = 0; await pull();
+    if (sync.err) { msg(sync.err, 1); Object.assign(c, before); save('cfg'); return }
+    toast(`Connected · ${S.lists.filter(l => l.fmt === 'server').length} lists`); back();
+  };
+  if ($('#sOff')) $('#sOff').onclick = () => {
+    const before = snap('cfg', 'lists', 'ui');
+    c.endpoint = ''; c.token = '';
+    const keep = new Set(S.session && !S.session.done ? S.session.src.map(x => x.key) : []);
+    S.lists = S.lists.filter(l => l.fmt !== 'server' || keep.has(l.key));
+    save('cfg', 'lists'); back(); toast('Disconnected', () => restore(before));
+  };
+}
+async function hashConnect() {
+  if (framed) { if (/^#connect=/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search); return }
+  let o;
+  try { o = Core.parseConnect(location.hash) } catch (e) { history.replaceState(null, '', location.pathname + location.search); return toast(/damaged/.test(e.message) ? 'Setup link is damaged' : 'Setup link needs https://') }
+  if (!o) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  let h = o.endpoint; try { h = new URL(o.endpoint).host } catch (e) {}
+  let cur = ''; try { cur = S.cfg.endpoint ? new URL(S.cfg.endpoint).host : '' } catch (e) {}
+  if (!await confirmBox(cur && cur !== h ? `Connect to ${h}? This replaces ${cur}.` : `Connect to ${h}?`, 'Connect', false)) return;
+  Object.assign(S.cfg, o); save('cfg'); sync.at = 0;
+  S.ui.tab = 'data'; S.ui.page = null; save('ui'); draw();
 }
 
 // ---------------- labels tab ----------------
@@ -910,13 +1222,19 @@ function drawLabels() {
     S.cfg = { ...d.cfg, ...S.cfg }; S.ui = { ...d.ui, ...S.ui };
   } catch (e) { console.error(e); toast('Storage unavailable: changes will not be kept') }
   loadCatalog(); relook(); remap();
-  if (S.ui.page && !['bin', 'report', 'unassigned', 'exc', 'slot', 'cat', 'reports'].includes(S.ui.page.t)) S.ui.page = null;
+  if (S.ui.page && !['bin', 'report', 'unassigned', 'exc', 'slot', 'cat', 'reports', 'server'].includes(S.ui.page.t)) S.ui.page = null;
   if (S.ui.page && ['report', 'unassigned'].includes(S.ui.page.t) && !S.session) S.ui.page = null;
+  if (S.ui.assign && !S.ui.assign.q) S.ui.assign = { q: [{ t: S.ui.assign.t, id: S.ui.assign.id, cs: [S.ui.assign.c || 0], force: true }], i: 0, total: 1, one: false, from: S.ui.assign.from };
   if (S.session && !S.session.done) { S.session.last = now(); if (!S.ui.page && !S.ui.assign) S.ui.tab = 'pick' }
   await hashImport();
   draw();
-  addEventListener('hashchange', async () => { await hashImport(); draw() });
+  if (/^#connect=/.test(location.hash)) hashConnect(); else offerMap();
+  addEventListener('hashchange', async () => { await hashImport(); draw(); if (/^#connect=/.test(location.hash)) hashConnect(); else offerMap() });
+  addEventListener('online', () => pull());
+  if (hasServer()) pull();
+  loadBuiltin();
+  try { navigator.storage && navigator.storage.persist && navigator.storage.persist() } catch (e) {}
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
-window.__app = { S, draw, vis, layout, startPick, assign, remap, flush };
+window.__app = { S, draw, vis, layout, startPick, assign, remap, flush, pull, sync, pushOutbox };
 })();
