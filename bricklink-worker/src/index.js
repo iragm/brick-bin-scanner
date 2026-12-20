@@ -19,8 +19,8 @@ const DEFAULTS = {
   SCANNER_URL: 'https://iragm.github.io/brick-bin-scanner/',
 };
 const TYPES = { PART: 'P', MINIFIG: 'M', SET: 'S', BOOK: 'B', GEAR: 'G', CATALOG: 'C', INSTRUCTION: 'I', ORIGINAL_BOX: 'O' };
-const MAX_ITEM_FETCHES = 40;   // Free Workers allow 50 outgoing requests per call
-const KEEP_DONE_DAYS = 120, KEEP_RESULTS = 40;
+const MAX_ITEM_FETCHES = 18;   // per refresh; the rest come on the next one
+const KEEP_DONE_DAYS = 120;
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -82,18 +82,36 @@ async function bl(env, method, path, query, body) {
 }
 
 // ---------- state ----------
-// One KV key holds everything: a single store's state is small, and one read
-// per request keeps well inside the free plan.
-async function load(env) {
+// One KV key per order, so writes never collide (KV allows about one write a
+// second to the same key) and old entries expire on their own.
+//   done:<ref>    finished order        items:<ref>  cached order lines
+//   result:<ref>  last pick of an order token        the phone's access token
+//   fail:<ip>     failed logins, for rate limiting
+const DAY = 86400;
+function kv(env) {
   if (!env.STATE) throw new BLError(0, 'The STATE storage is missing. Redeploy with the Deploy to Cloudflare button, which creates it.');
-  const s = (await env.STATE.get('state', 'json')) || {};
-  return { done: s.done || {}, items: s.items || {}, results: s.results || [] };
+  return env.STATE;
 }
-async function store(env, s) {
-  const cut = Date.now() - KEEP_DONE_DAYS * 864e5;
-  for (const [k, t] of Object.entries(s.done)) if (t < cut) delete s.done[k];
-  s.results = s.results.slice(0, KEEP_RESULTS);
-  await env.STATE.put('state', JSON.stringify(s));
+async function keysWith(env, prefix) {
+  const out = []; let cursor;
+  for (let i = 0; i < 10; i++) {
+    const r = await kv(env).list({ prefix, cursor });
+    out.push(...r.keys);
+    if (r.list_complete) break;
+    cursor = r.cursor;
+  }
+  return out;
+}
+const doneSet = async env => new Set((await keysWith(env, 'done:')).map(k => k.name.slice(5)));
+async function recentResults(env, n) {
+  const keys = (await keysWith(env, 'result:')).sort((a, b) => ((b.metadata && b.metadata.at) || 0) - ((a.metadata && a.metadata.at) || 0)).slice(0, n);
+  return (await Promise.all(keys.map(k => kv(env).get(k.name, 'json')))).filter(Boolean);
+}
+// Run fn over items, a few at a time.
+async function pool(items, n, fn) {
+  const out = new Array(items.length); let i = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) { const k = i++; out[k] = await fn(items[k], k) } }));
+  return out;
 }
 
 // ---------- the scanner contract ----------
@@ -106,56 +124,76 @@ export function toItems(data) {
     const id = String(it.item.no || '').trim();
     const qty = Math.round(+it.quantity || 0);
     if (!t || !id || qty < 1) continue;
-    out.push({ type: t, id, color: Math.max(0, Math.round(+it.color_id || 0)), qty });
+    const o = { type: t, id, color: Math.max(0, Math.round(+it.color_id || 0)), qty };
+    const c = String(it.new_or_used || '').toUpperCase();
+    if (c === 'N' || c === 'U') o.cond = c;
+    out.push(o);
   }
   return out;
 }
-async function openOrders(env, s) {
-  const orders = (await bl(env, 'GET', '/orders', { direction: 'in', status: cfg(env, 'ORDER_STATUSES').replace(/\s+/g, ''), filed: 'false' })) || [];
-  return orders.filter(o => o && o.order_id != null && !s.done[String(o.order_id)])
+async function openOrders(env) {
+  const [orders, done] = await Promise.all([
+    bl(env, 'GET', '/orders', { direction: 'in', status: cfg(env, 'ORDER_STATUSES').replace(/\s+/g, ''), filed: 'false' }),
+    doneSet(env),
+  ]);
+  return (orders || []).filter(o => o && o.order_id != null && !done.has(String(o.order_id)))
     .sort((a, b) => String(a.date_ordered || '').localeCompare(String(b.date_ordered || '')));
 }
 async function lists(env) {
-  const s = await load(env);
-  const orders = await openOrders(env, s);
-  let fetched = 0, changed = false;
+  const orders = await openOrders(env);
+  const cached = await pool(orders, 20, o => kv(env).get('items:' + o.order_id, 'json'));
+  // Orders that are new or changed need their lines from BrickLink: a few at a
+  // time and a limited number per refresh, so the phone always gets an answer quickly.
+  const need = orders.map((o, k) => [o, k]).filter(([o, k]) => !(cached[k] && cached[k].sig === sig(o))).slice(0, MAX_ITEM_FETCHES);
+  let failed = 0;
+  await pool(need, 6, async ([o, k]) => {
+    try {
+      const items = toItems(await bl(env, 'GET', `/orders/${encodeURIComponent(o.order_id)}/items`));
+      cached[k] = { sig: sig(o), items };
+      await kv(env).put('items:' + o.order_id, JSON.stringify(cached[k]), { expirationTtl: 30 * DAY });
+    } catch (e) { failed++; cached[k] = null }
+  });
   const out = [];
-  for (const o of orders) {
-    const ref = String(o.order_id), c = s.items[ref];
-    let items = c && c.sig === sig(o) ? c.items : null;
-    if (!items && fetched < MAX_ITEM_FETCHES) {
-      fetched++;
-      items = toItems(await bl(env, 'GET', `/orders/${encodeURIComponent(ref)}/items`));
-      s.items[ref] = { sig: sig(o), items, at: Date.now() };
-      changed = true;
-    }
-    if (items && items.length) out.push({ ref, name: `#${ref} · ${o.buyer_name || 'buyer'}`, items });
-  }
-  // Forget cached items for orders that are no longer open.
-  const open = new Set(orders.map(o => String(o.order_id)));
-  for (const k of Object.keys(s.items)) if (!open.has(k)) { delete s.items[k]; changed = true }
-  if (changed) await store(env, s);
-  return { v: 1, lists: out, more: orders.length - out.length };
+  orders.forEach((o, k) => {
+    const c = cached[k];
+    if (c && c.sig === sig(o) && c.items.length) out.push({ ref: String(o.order_id), name: `#${o.order_id} · ${o.buyer_name || 'buyer'}`, items: c.items });
+  });
+  return { v: 1, lists: out, more: orders.length - out.length, ...(failed ? { failed } : {}) };
+}
+const lineKey = i => [i.type, i.id, i.color, i.cond || ''].join('|');
+function sameLines(a, b) {
+  const m = new Map();
+  for (const i of a) m.set(lineKey(i), (m.get(lineKey(i)) || 0) + i.qty);
+  for (const i of b) m.set(lineKey(i), (m.get(lineKey(i)) || 0) - i.qty);
+  return [...m.values()].every(v => v === 0);
 }
 async function results(env, b) {
   if (!b || typeof b !== 'object' || !/^\d{1,12}$/.test(String(b.ref ?? ''))) return json({ error: 'ref must be a BrickLink order number' }, 400);
   if (!Array.isArray(b.items) || b.items.length > 5000) return json({ error: 'items must be a list' }, 400);
   const ref = String(b.ref);
-  const items = b.items.slice(0, 5000).map(i => ({
-    type: String(i && i.type || 'P').slice(0, 1), id: String(i && i.id || '').slice(0, 60), color: Math.max(0, Math.round(+(i && i.color) || 0)),
-    qty: Math.max(0, Math.round(+(i && i.qty) || 0)), status: i && i.status === 'picked' ? 'picked' : 'missing', bin: Number.isInteger(i && i.bin) ? i.bin : null,
-  }));
-  const s = await load(env);
+  const items = b.items.map(i => {
+    const o = {
+      type: /^[PMSGBCIO]$/.test(i && i.type) ? i.type : 'P', id: String(i && i.id || '').slice(0, 60), color: Math.max(0, Math.round(+(i && i.color) || 0)),
+      qty: Math.max(0, Math.round(+(i && i.qty) || 0)), status: i && i.status === 'picked' ? 'picked' : 'missing', bin: Number.isInteger(i && i.bin) ? i.bin : null,
+    };
+    if (i && (i.cond === 'N' || i.cond === 'U')) o.cond = i.cond;
+    return o;
+  });
   const missing = items.filter(i => i.status === 'missing');
-  const r = { ref, name: String(b.name || '#' + ref).slice(0, 120), at: Date.now(), finished: String(b.finished || '').slice(0, 40), picked: items.length - missing.length, lots: items.length, missing };
+  const r = { ref, name: String(b.name || '#' + ref).slice(0, 120), at: Date.now(), finished: String(b.finished || '').slice(0, 40), picked: items.length - missing.length, lots: items.length, missing: missing.slice(0, 500) };
   if (cfg(env, 'MARK_PACKED').toLowerCase() === 'yes' && !missing.length && items.length) {
-    try { await bl(env, 'PUT', `/orders/${ref}/status`, {}, { field: 'status', value: 'PACKED' }); r.packed = true }
-    catch (e) { r.packedError = e.message }
+    // Only if the order on BrickLink is still exactly what was picked.
+    try {
+      const now = toItems(await bl(env, 'GET', `/orders/${ref}/items`));
+      if (!sameLines(now, items)) r.packedError = 'The order changed on BrickLink after it was picked. Check it and set the status by hand.';
+      else { await bl(env, 'PUT', `/orders/${ref}/status`, {}, { field: 'status', value: 'PACKED' }); r.packed = true }
+    } catch (e) { r.packedError = e.message }
   }
-  s.done[ref] = Date.now();
-  delete s.items[ref];
-  s.results = [r, ...s.results.filter(x => x.ref !== ref)];
-  await store(env, s);
+  await Promise.all([
+    kv(env).put('done:' + ref, String(Date.now()), { expirationTtl: KEEP_DONE_DAYS * DAY }),
+    kv(env).put('result:' + ref, JSON.stringify(r), { expirationTtl: 90 * DAY, metadata: { at: r.at } }),
+    kv(env).delete('items:' + ref),
+  ]);
   return json({ ok: true, packed: !!r.packed, ...(r.packedError ? { warning: r.packedError } : {}) });
 }
 
@@ -167,10 +205,29 @@ async function same(a, b) {
   return d === 0;
 }
 const password = env => cfg(env, 'SCANNER_PASSWORD');
+// The phone gets its own random token, made on the setup page, so the
+// password never ends up in a link or browser history.
+async function phoneToken(env, fresh) {
+  let t = !fresh && await kv(env).get('token');
+  if (!t) {
+    const b = crypto.getRandomValues(new Uint8Array(32));
+    t = btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    await kv(env).put('token', t);
+  }
+  return t;
+}
 async function bearerOk(req, env) {
-  const p = password(env); if (!p) return false;
   const h = req.headers.get('Authorization') || '';
-  return h.startsWith('Bearer ') && await same(h.slice(7), p);
+  if (!h.startsWith('Bearer ')) return false;
+  const t = await kv(env).get('token');
+  return !!t && await same(h.slice(7), t);
+}
+// After too many wrong passwords or tokens from one address, wait ten minutes.
+const ipOf = req => req.headers.get('CF-Connecting-IP') || 'local';
+async function blocked(req, env) { return +(await kv(env).get('fail:' + ipOf(req)) || 0) >= 20 }
+async function failed(req, env) {
+  const k = 'fail:' + ipOf(req);
+  try { await kv(env).put(k, String(+(await kv(env).get(k) || 0) + 1), { expirationTtl: 600 }) } catch (e) {}
 }
 
 // ---------- setup page ----------
@@ -190,15 +247,15 @@ const login = (msg = '') => page(`<h1>BrickLink orders</h1>
 async function dashboard(req, env, pw, note = '') {
   const origin = new URL(req.url).origin;
   const scanner = cfg(env, 'SCANNER_URL');
-  const link = scanner.replace(/#.*$/, '') + '#connect=' + encodeURIComponent(origin) + '&token=' + encodeURIComponent(pw);
-  let status, s = { results: [] };
+  const link = scanner.replace(/#.*$/, '') + '#connect=' + encodeURIComponent(origin) + '&token=' + encodeURIComponent(await phoneToken(env));
+  let status, recent = [];
   try {
-    s = await load(env);
-    const orders = await openOrders(env, s);
+    recent = await recentResults(env, 15);
+    const orders = await openOrders(env);
     status = `<span class="ok">✓ Connected to BrickLink</span><span>${orders.length} order${orders.length === 1 ? '' : 's'} to pick</span>`;
   } catch (e) { status = `<span class="bad">Not working yet</span><span>${esc(e.message)}</span>` }
   const hidden = `<input type="hidden" name="password" value="${esc(pw)}">`;
-  const recent = s.results.slice(0, 15).map(r => `<div class="card"><b>${esc(r.name)}</b>
+  const cards = recent.map(r => `<div class="card"><b>${esc(r.name)}</b>
     <span class="sm">${r.picked}/${r.lots} lots picked · ${esc(new Date(r.at).toLocaleString('en-US', { timeZone: 'UTC' }))} UTC${r.packed ? ' · marked PACKED' : ''}</span>
     ${r.packedError ? `<span class="bad">Not marked packed: ${esc(r.packedError)}</span>` : ''}
     ${r.missing.length ? `<span>Missing:</span><ul>${r.missing.slice(0, 50).map(i => `<li><code>${esc(i.id)}</code> color ${i.color} × ${i.qty}</li>`).join('')}</ul>` : ''}
@@ -208,23 +265,24 @@ async function dashboard(req, env, pw, note = '') {
    <div class="card">${status}</div>
    <div class="card"><b>Connect your phone</b><span class="sm">Open this page on the phone you pick with and tap the button. It opens the scanner already connected.</span>
     <a class="btn pri" href="${esc(link)}">Open the scanner</a>
-    <span class="sm">Scanner: ${esc(scanner)}</span></div>
-   ${recent ? `<b>Recent picks</b>${recent}` : ''}
+    <span class="sm">Scanner: ${esc(scanner)}. The link holds a key to your orders: don't share it.</span></div>
+   ${cards ? `<b>Recent picks</b>${cards}` : ''}
+   <form class="card" method="post" action="./">${hidden}<input type="hidden" name="newtoken" value="1"><b>Lost a phone?</b><span class="sm">Makes a new phone link. Phones connected with the old one stop working.</span><button class="btn sec">New phone link</button></form>
    <div class="card sm">Picking orders with status <code>${esc(cfg(env, 'ORDER_STATUSES'))}</code>. Fully picked orders ${cfg(env, 'MARK_PACKED').toLowerCase() === 'yes' ? 'are set to PACKED on BrickLink' : 'stay as they are on BrickLink (set MARK_PACKED to yes to change that)'}. Change these under this worker's Settings › Variables in Cloudflare.</div>`);
 }
 async function setup(req, env) {
   if (!password(env)) return page(`<h1>Almost there</h1><div class="card"><span class="bad">SCANNER_PASSWORD is not set.</span><span>In Cloudflare, open this worker › Settings › Variables and Secrets, add a secret named <code>SCANNER_PASSWORD</code> with a password you make up, then reload this page.</span></div>`, 503);
   if (req.method === 'GET') return login();
+  if (await blocked(req, env)) return login('Too many tries. Wait ten minutes.');
   const form = await req.formData().catch(() => null);
   const pw = form && form.get('password');
-  if (!pw || !await same(pw, password(env))) { await new Promise(r => setTimeout(r, 800)); return login('Wrong password') }
+  if (!pw || !await same(pw, password(env))) { await failed(req, env); await new Promise(r => setTimeout(r, 800)); return login('Wrong password') }
   const repick = form.get('repick');
   if (repick && /^\d{1,12}$/.test(repick)) {
-    const s = await load(env);
-    delete s.done[repick]; s.results = s.results.filter(r => r.ref !== repick);
-    await store(env, s);
+    await Promise.all([kv(env).delete('done:' + repick), kv(env).delete('result:' + repick)]);
     return dashboard(req, env, pw, `Order #${repick} is back on the list.`);
   }
+  if (form.get('newtoken')) { await phoneToken(env, true); return dashboard(req, env, pw, 'New phone link made. Open the scanner from this page on each phone again.') }
   return dashboard(req, env, pw);
 }
 
@@ -236,8 +294,8 @@ export default {
       if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
       if (path === '/') return await setup(req, env);
       if (path === '/lists' || path === '/results') {
-        if (!password(env)) return json({ error: 'SCANNER_PASSWORD is not set on the worker' }, 503);
-        if (!await bearerOk(req, env)) return json({ error: 'token' }, 401);
+        if (await blocked(req, env)) return json({ error: 'Too many wrong tokens. Wait ten minutes.' }, 429);
+        if (!await bearerOk(req, env)) { await failed(req, env); return json({ error: 'token' }, 401) }
         if (path === '/lists' && req.method === 'GET') return json(await lists(env));
         if (path === '/results' && req.method === 'POST') {
           const len = +(req.headers.get('Content-Length') || 0);

@@ -1,6 +1,6 @@
 # Brick bin scanner
 
-A web page for a phone that reads AprilTag labels on storage bins and shows what is in each bin. Load a BrickLink wanted list, or connect your BrickLink store's orders, walk the shelves, and tap each part as you pick it. Everything is kept on the device; nothing is uploaded.
+A web page for a phone that reads AprilTag labels on storage bins and shows what is in each bin. Load a BrickLink wanted list, or connect your BrickLink store's orders, walk the shelves, and tap each part as you pick it. Bins and lists are kept on the phone. Nothing leaves it unless you connect a server. Phones can clear site data (Safari does after 7 days unused, unless the page is added to the Home Screen), so export a backup now and then.
 
 ## Run it
 
@@ -16,7 +16,7 @@ Then open http://localhost:8000/ on the phone.
 ## Tabs
 
 - **Scan** (default): point the camera at bins to see what is in them. Each tag is covered by a card the size of the tag showing the parts inside, so a whole shelf of tags stays readable. Close tags show more: up to four part pictures, then part numbers. Tap a card to edit the bin; a `+` card is a tag with nothing in it yet. Search finds a part by number or name and shows its bin, which is also how parts are put away.
-- **Pick**: tap a part on a bin's card to mark it picked. A bin with more than four parts shows `+n`, which lists them all with ✕ for not there. Undo stays up for 6 seconds. A bin goes green only when every part in it is picked. Parts with no bin show under the ⚠ button, with **Map all**. **Finish** opens the report.
+- **Pick**: tap a part on a bin's card to mark it picked. A bin with more than four parts shows `+n`, which lists them all with ✕ for not there. Undo stays up for 6 seconds. A bin goes green only when every part in it is picked. The bin icon discards a pick without sending anything. Parts with no bin show under the ⚠ button, with **Map all**. **Finish** opens the report.
 - **Map**: when a list is opened and some of its parts have no bin, the scanner offers to map them. It shows one part at a time above the camera; tap **Map** on the bin it is in, and it moves to the next. **All colors** or **this color only**, **Skip**, a progress bar, and Undo after each one.
 - **Labels**: tag size in mm, how many new labels, or a list of tags to reprint. Makes a PDF; print it at 100%.
 - **Data**: open `.xml` or `.io` files, choose one or more lists, start a pick. Also exceptions, slotting, past reports, the BrickLink catalog, backup, and an optional server (below).
@@ -37,7 +37,7 @@ Optional. A server can hand the scanner lists to pick and get the results back, 
 https://<where the scanner is hosted>/#connect=<url-encoded server address>&token=<url-encoded token>
 ```
 
-The part after `#` never leaves the phone.
+The part after `#` never leaves the phone. Setup and import links are ignored inside a frame. GitHub Pages sites of one account share storage, so host the scanner where no untrusted page shares its origin.
 
 ### Contract, version 1
 
@@ -55,6 +55,7 @@ The address is a base URL, such as `https://picks.example.workers.dev` or `https
 - `ref`: your ID for the list, unique and stable. It comes back in the results.
 - `type`: BrickLink item type letter (P, M, S, G, B, C, I, O); default P.
 - `id`: BrickLink item number. `color`: BrickLink color ID, 0 for none. `qty`: whole number, at least 1.
+- `cond`: optional, `N` or `U` for new or used. Shown on the cards, and lines that differ only by condition stay separate.
 - A bare array of lists also works. Lists without a `ref` or items are skipped.
 
 The scanner asks when it starts, when it comes back online, when the Data tab is opened (at most every 30 seconds) and on the refresh button. A list the server stops sending disappears from the phone, unless a pick is using it. So stop sending a list once its results arrive.
@@ -67,9 +68,10 @@ The scanner asks when it starts, when it comes back online, when the Data tab is
   "items": [ { "type": "P", "id": "3001", "color": 5, "qty": 4, "status": "picked", "bin": 31 } ] }
 ```
 
-- `status`: `picked` or `missing`. `bin`: the tag number it was in, or `null`.
+- `status`: `picked` or `missing`. `bin`: the tag number it was in, or `null`. `cond` is sent back if the list had it.
 - Any 2xx means received. Anything else, or no reply, keeps it queued on the phone and it is sent again later, so the same `ref` can arrive more than once: treat a repeat as an update.
-- 401 or 403 shows "Token refused".
+- 401 or 403 shows "Token refused". Any other 4xx means the server will never take it: the scanner shows the server's `error` text and drops it, so one bad result can't block the rest. A JSON `{"error": "..."}` body on any failure is shown on the phone as is.
+- Results go only to the server that was connected when the pick finished.
 
 What the server does with results is up to it: mark an order ready to ship, update stock, email someone.
 
