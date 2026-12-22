@@ -1,7 +1,8 @@
 """Build the part data that ships with the app:
 
 parts.json.gz     {"p": [[BrickLink part number, name, info?], ...],
-                   "a": {LDraw or Rebrickable number: BrickLink number}}
+                   "a": {LDraw or Rebrickable number: BrickLink number},
+                   "m": [[numbers of one part's mold variants], ...]}
                   info: 1 Duplo, 2 printed or stickered, plus 4 x how common
                   the part is (log2 of the sets it is in).
 elements.json.gz  {BrickLink part number: [BrickLink color, LEGO element, ...]}
@@ -72,7 +73,28 @@ def write_gz(name, obj):
     (ROOT / name).write_bytes(gzip.compress(raw, 9, mtime=0))
 
 
-write_gz("parts.json.gz", {"p": [[k, n, f] if f else [k, n] for k, (n, f) in seen.items() if k not in alias], "a": alias})
+# Mold variants: the same part from an older or newer mold. Rebrickable also
+# links different masks and creatures this way; those are left out.
+root = {}
+
+
+def top(x):
+    while root.setdefault(x, x) != x:
+        x = root[x]
+    return x
+
+
+for a, b in c.execute("select child_part_num, parent_part_num from part_relationships where rel_type = 'M'"):
+    if not any(cat.get(p) in {41, 42, 43, STICKERS} or names.get(p, "").startswith(("Large Figure", "Creature")) for p in (a, b)):
+        root[top(a)] = top(b)
+molds = {}
+for rb in root:
+    if rb in to_bl:
+        molds.setdefault(top(rb), set()).add(to_bl[rb])
+molds = sorted(sorted(v) for v in molds.values() if len(v) > 1)
+print(len(molds), "parts with mold variants")
+
+write_gz("parts.json.gz", {"p": [[k, n, f] if f else [k, n] for k, (n, f) in seen.items() if k not in alias], "a": alias, "m": molds})
 print(len(seen), "parts,", len(alias), "other numbers")
 
 # LEGO element number for each part and color. Several can exist; the highest is the newest.

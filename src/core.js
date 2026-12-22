@@ -117,9 +117,115 @@ function search(index, query, limit = 30, keep = null) {
 // ---------- names ----------
 // Short enough for a tag card or a toast: "Tile 1 x 2 with Groove" -> "Tile 1x2".
 const shortName = n => String(n || '').replace(/\s*\[[^\]]*\]/g, '').replace(/^Technic,?\s+(?!Brick|Plate|\s|$)/i, '').replace(/^Equipment\s+(?=\S)/, '')
-  .replace(/(\d)\s*x\s*(?=\d)/gi, '$1x').replace(/ with (Bottom )?Groove\b/i, '').replace(/\s+/g, ' ').trim();
-// Tiles and Technic axles look alike in a picture: their name shows under it when picking.
-const lookalike = n => /^(tile\b|technic,?\s+axle\s+\d)/i.test(n || '');
+  .replace(/(\d)\s*x\s*(?=\d)/gi, '$1x').replace(/ with (Bottom )?Groove\b/i, '').replace(/ Ridges Lengthwise\b/i, '').replace(/\s+/g, ' ').trim();
+// Parts that look alike in a picture: their name shows under it when picking.
+const lookalike = n => /^(tile|plate|technic,?\s+(axle|beam|liftarm|pin|bush|plate))\b/i.test(n || '');
+// Size in studs [width, length] for the real-size check, or null when the name doesn't say.
+function studSize(name) {
+  const n = String(name || '');
+  if (/\b(bent|l-shape|offset|curved|corner|wedged?|double)\b/i.test(n)) return null;
+  let m = n.match(/^technic,?\s+axle\s+(\d+(?:\.\d+)?)/i);
+  if (m) return [1, +m[1]];
+  m = n.match(/^(?:technic,?\s+)?(?:beam|liftarm|plate|tile|brick)\b[^\d]*(\d+)\s*x\s*(\d+)(?![\d/.])/i);
+  return m && +m[1] && +m[2] ? [Math.min(+m[1], +m[2]), Math.max(+m[1], +m[2])] : null;
+}
+
+// ---------- shelf ----------
+// Where each tag is, learned from tags seen together in one camera frame.
+// places: {tag: {g, x, y, t}}, in tag widths, right and down. Tags that were
+// never linked by a shared frame are in different groups g and can't point to
+// each other. A tag in a frame is {id, x, y, u, v}: its center, and its right
+// and down edges in pixels, so distance, tilt and turning of the phone cancel out.
+function shelfTag(id, q) {
+  const [a, b, c, d] = q, half = (p, q, r, s) => [(p[0] - q[0] + r[0] - s[0]) / 2, (p[1] - q[1] + r[1] - s[1]) / 2];
+  return { id, x: (a[0] + b[0] + c[0] + d[0]) / 4, y: (a[1] + b[1] + c[1] + d[1]) / 4, u: half(b, a, c, d), v: half(d, a, c, b) };
+}
+// Pixels -> tag widths, along a tag's own edges.
+function inTags(u, v, dx, dy) {
+  const k = u[0] * v[1] - u[1] * v[0];
+  return Math.abs(k) < 1e-6 ? [0, 0] : [(dx * v[1] - dy * v[0]) / k, (dy * u[0] - dx * u[1]) / k];
+}
+const mid2 = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+const tagOffset = (a, b) => inTags(mid2(a.u, b.u), mid2(a.v, b.v), b.x - a.x, b.y - a.y);
+// Learn from one frame. st is scratch kept between frames. True when something worth saving changed.
+function shelfSee(places, frame, st, t) {
+  st.n = st.n || {}; st.bad = st.bad || {}; st.shift = st.shift || {};
+  // A misread tag rarely repeats: three sightings before it counts.
+  const tags = frame.filter(a => (st.n[a.id] = (st.n[a.id] || 0) + 1) >= 3);
+  if (!tags.length) return false;
+  let changed = false;
+  const put = (a, g, x, y) => { places[a.id] = { g, x, y, t }; st.bad[a.id] = 0; changed = true };
+  let known = tags.filter(a => places[a.id]);
+  if (!known.length) { put(tags[0], 1 + Math.max(0, ...Object.values(places).map(p => p.g)), 0, 0); known = [tags[0]] }
+  // Which group is this? The one being looked at a moment ago, else the best known here.
+  const groups = {};
+  for (const a of known) { const p = places[a.id], o = groups[p.g] || (groups[p.g] = { n: 0, t: 0 }); o.n++; o.t = Math.max(o.t, p.t) }
+  const g = groups[st.g] && t - st.t < 10000 ? st.g : +Object.keys(groups).sort((a, b) => groups[b].n - groups[a].n || groups[b].t - groups[a].t)[0];
+  // Every known tag says where the first tag is. The largest agreement wins, so
+  // one moved bin can't drag the rest along; a tie goes to the tag confirmed last.
+  const ref = tags[0];
+  const says = known.filter(a => places[a.id].g === g).map(a => { const p = places[a.id], o = tagOffset(a, ref); return { x: p.x + o[0], y: p.y + o[1], t: p.t, far: Math.hypot(...o) } });
+  const near = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) <= 1 + 0.2 * Math.max(a.far, b.far);
+  let best = null;
+  for (const a of says) { const w = says.filter(b => near(a, b)), k = { w, t: a.t }; if (!best || w.length > best.w.length || w.length === best.w.length && k.t > best.t) best = k }
+  const ox = best.w.reduce((n, a) => n + a.x, 0) / best.w.length, oy = best.w.reduce((n, a) => n + a.y, 0) / best.w.length;
+  for (const a of tags) {
+    const o = tagOffset(ref, a), x = ox + o[0], y = oy + o[1], p = places[a.id];
+    if (!p) { put(a, g, x, y); continue }
+    if (p.g === g) {
+      if (Math.hypot(p.x - x, p.y - y) <= 1 + 0.2 * Math.hypot(...o)) { p.x += (x - p.x) * 0.2; p.y += (y - p.y) * 0.2; p.t = t; st.bad[a.id] = 0 }
+      else if ((st.bad[a.id] = (st.bad[a.id] || 0) + 1) >= 5) put(a, g, x, y);  // the bin was moved
+      continue;
+    }
+    // Known from another group. One tag alone may be a moved bin, so only it
+    // changes; a second with the same shift means the groups are one shelf.
+    const old = p.g, sx = x - p.x, sy = y - p.y, key = old + '>' + g, was = st.shift[key];
+    put(a, g, x, y);
+    if (was && was.id !== a.id && Math.hypot(was.x - sx, was.y - sy) < 2) {
+      for (const q of Object.values(places)) if (q.g === old) { q.g = g; q.x += sx; q.y += sy }
+      delete st.shift[key];
+    } else st.shift[key] = { id: a.id, x: sx, y: sy };
+  }
+  st.g = g; st.t = t;
+  return changed;
+}
+// Where a tag should be in this frame's pixels, on screen or off it, worked out
+// from the closest tag in view. Null when nothing in view is linked to it.
+function shelfFind(places, frame, id) {
+  const p = places[id]; if (!p) return null;
+  let best = null;
+  for (const a of frame) {
+    const q = places[a.id]; if (!q || q.g !== p.g || a.id === id) continue;
+    const dx = p.x - q.x, dy = p.y - q.y, d = Math.hypot(dx, dy);
+    if (!best || d < best.d) best = { d, tag: a, x: a.x + dx * a.u[0] + dy * a.v[0], y: a.y + dx * a.u[1] + dy * a.v[1] };
+  }
+  return best;
+}
+// Bins in walking order: nearest next, starting at the tag `from` or at the left
+// end. Groups follow one another; bins never seen come last, by number.
+function shelfRoute(places, bins, from = null) {
+  const left = new Set(bins.filter(b => places[b])), out = [];
+  let at = places[from] || null;
+  while (left.size) {
+    const all = [...left].sort((a, b) => a - b), same = at ? all.filter(b => places[b].g === at.g) : [];
+    let next;
+    if (same.length) next = same.reduce((m, b) => dist(places[b], at) < dist(places[m], at) - 1e-9 ? b : m);
+    else { const g = places[all[0]].g; next = all.filter(b => places[b].g === g).reduce((m, b) => places[b].x < places[m].x ? b : m) }
+    out.push(next); left.delete(next); at = places[next];
+  }
+  return out.concat(bins.filter(b => !places[b]).sort((a, b) => a - b));
+}
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+// Tag number from a stored key, or -1.
+const tagNo = k => /^\d{1,3}$/.test(k) && +k <= 586 ? +k : -1;
+function cleanPlaces(o) {
+  const out = {};
+  for (const [k, p] of Object.entries(o && typeof o === 'object' ? o : {})) {
+    const id = tagNo(k);
+    if (id >= 0 && p && [p.g, p.x, p.y].every(Number.isFinite)) out[id] = { g: Math.round(p.g), x: p.x, y: p.y, t: Number.isFinite(p.t) ? p.t : 0 };
+  }
+  return out;
+}
 
 // ---------- tables ----------
 function csvRows(text) {
@@ -415,7 +521,7 @@ const safeImg = u => typeof u === 'string' && /^data:image\/(jpeg|png|webp);base
 function cleanBins(bins) {
   const out = {};
   for (const [k, b] of Object.entries(bins && typeof bins === 'object' ? bins : {})) {
-    const tag = int(k, 0, 586, -1);
+    const tag = tagNo(k);
     if (tag < 0 || !b || typeof b !== 'object') continue;
     const parts = (Array.isArray(b.parts) ? b.parts : []).map(p => {
       const it = cleanItem({ type: p && p.t, id: p && p.id });
@@ -462,8 +568,10 @@ function resultsBody(session, k, names = () => ({})) {
   return {
     v: API_VERSION, ref: src.ref, name: src.name,
     started: new Date(session.at).toISOString(), finished: new Date(session.done || Date.now()).toISOString(),
-    items: session.items.filter(it => it.src === k).map(it => ({ type: it.type, id: it.id, color: it.color, qty: it.qty,
-      ...(it.cond ? { cond: it.cond } : {}), status: it.st === 'picked' ? 'picked' : 'missing', bin: it.bin ?? null, ...names(it) })),
+    // Some found: one line for those and one for the rest.
+    items: session.items.filter(it => it.src === k).flatMap(it => (it.st !== 'picked' && it.got ? [['picked', it.got], ['missing', it.qty - it.got]] : [[it.st === 'picked' ? 'picked' : 'missing', it.qty]])
+      .map(([status, qty]) => ({ type: it.type, id: it.id, color: it.color, qty,
+        ...(it.cond ? { cond: it.cond } : {}), status, bin: it.bin ?? null, ...names(it) }))),
   };
 }
 // #connect=<url>&token=<token> from a server's setup link.
@@ -477,7 +585,7 @@ function parseConnect(hash) {
 }
 
 return { COLORS, LDRAW_TO_BL, BL_TO_LDRAW, BUILTIN_COLORS, DUPLO, DECOR, nameFlags, tokens, indexPart, search, csvRows, parseCatalog, parseWanted, wantedXml,
-  mergeItems, wanted, pabCsv, PAB_MAX, shortName, lookalike, zipDecrypt, unzip, parseLdraw, parseIo, pack, unpack, labelPdf, parseIds, esc,
+  mergeItems, wanted, pabCsv, PAB_MAX, shortName, lookalike, studSize, shelfTag, shelfSee, shelfFind, shelfRoute, cleanPlaces, zipDecrypt, unzip, parseLdraw, parseIo, pack, unpack, labelPdf, parseIds, esc,
   API_VERSION, apiUrl, parseRemote, resultsBody, parseConnect, cleanItem, cleanItems, cleanBins, hex6, safeImg };
 })();
 if (typeof module !== 'undefined') module.exports = Core;

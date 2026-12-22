@@ -24,9 +24,9 @@ const DB = {
     return new Promise((res, rej) => { const t = this.db.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = res; t.onerror = t.onabort = () => rej(t.error) });
   },
 };
-const KEYS = ['cfg', 'bins', 'lists', 'session', 'stats', 'exc', 'history', 'ui', 'catParts', 'catColors', 'outbox', 'sentRefs'];
-const DEF = () => ({ cfg: { nextTag: 27, labelMm: 40, count: 1, paper: 'letter', endpoint: '', token: '', duplo: false, decor: false, skipped: [], introOff: false, backupAt: 0 }, bins: {}, lists: [], session: null, stats: {},
-  exc: [], history: [], ui: { tab: 'scan', page: null, assign: null, sel: [], fresh: [] }, catParts: null, catColors: null, outbox: [], sentRefs: {} });
+const KEYS = ['cfg', 'bins', 'lists', 'session', 'stats', 'exc', 'history', 'ui', 'catParts', 'catColors', 'outbox', 'sentRefs', 'places'];
+const DEF = () => ({ cfg: { nextTag: 27, labelMm: 40, count: 1, paper: 'letter', endpoint: '', token: '', duplo: false, decor: false, skipped: [], introOff: false, backupAt: 0, mapAt: 0, nagAt: 0, pxmm: 0 }, bins: {}, lists: [], session: null, stats: {},
+  exc: [], history: [], ui: { tab: 'scan', page: null, assign: null, sel: [], fresh: [], hand: [] }, catParts: null, catColors: null, outbox: [], sentRefs: {}, places: {} });
 let S = DEF();
 const dirty = new Set();
 let flushT = 0;
@@ -37,11 +37,13 @@ function save(...keys) {
   if (retired) return;
   // Undo puts whole keys back, so a newer change to one of them ends the older undo.
   if (toastUndo && keys.some(k => k !== 'ui' && undoKeys.includes(k))) dropToast();
+  // When the oldest change not in a backup was made, for the backup reminder.
+  if (keys.includes('bins') && !S.cfg.mapAt) { S.cfg.mapAt = now(); dirty.add('cfg') }
   keys.forEach(k => dirty.add(k));
-  clearTimeout(flushT); flushT = setTimeout(flush, 250);
+  flushT ||= setTimeout(flush, 250);
 }
 async function flush() {
-  clearTimeout(flushT);
+  clearTimeout(flushT); flushT = 0;
   if (retired) return;
   const ks = [...dirty]; dirty.clear();
   for (const k of ks) {
@@ -57,7 +59,7 @@ addEventListener('pagehide', flush);
 document.addEventListener('visibilitychange', () => { if (document.hidden) flush() });
 
 // ---------------- catalog ----------------
-let ALIAS = new Map(), LDID = new Map(), NAMES = new Map(), FLAGS = new Map(), COLORS = new Map(Core.BUILTIN_COLORS), INDEX = null, BUILTIN = null;
+let VAR = new Map(), ALIAS = new Map(), LDID = new Map(), NAMES = new Map(), FLAGS = new Map(), COLORS = new Map(Core.BUILTIN_COLORS), INDEX = null, BUILTIN = null;
 // Part names ship with the app (parts.json.gz, from Rebrickable with BrickLink
 // numbers) so search by name works without any setup. A BrickLink catalog
 // file loaded in Data › Catalog takes priority.
@@ -80,7 +82,8 @@ async function loadBuiltin() {
   } catch (e) { console.warn('part names', e); builtinErr = 'Part names did not load' }
 }
 function loadCatalog() {
-  NAMES = new Map(); FLAGS = new Map(); ALIAS = new Map(); LDID = new Map();
+  NAMES = new Map(); FLAGS = new Map(); ALIAS = new Map(); LDID = new Map(); VAR = new Map();
+  if (BUILTIN) for (const g of BUILTIN.m || []) for (const id of g) VAR.set(id, g);
   if (BUILTIN) for (const k in BUILTIN.a) { const b = BUILTIN.a[k]; ALIAS.set(k, b); if (!LDID.has(b)) LDID.set(b, k) }
   if (S.catParts) for (const [t, id] of S.catParts) if (t === 'P') ALIAS.delete(id);
   if (BUILTIN) for (const [id, n, f] of BUILTIN.p) { NAMES.set('P|' + id, n); if (f) FLAGS.set('P|' + id, f) }
@@ -152,9 +155,17 @@ function relook() {
     if (p.c === 'all') o.all = b.id; else for (const c of p.c) o.c.set(c, b.id);
   }
 }
+// The part itself, then its mold variants: an older or newer mold of a part is
+// in the same bin unless it was given a bin of its own.
+const kin = (t, id) => { const c = canon(t, id), g = t === 'P' && VAR.get(c); return g ? [c, ...g.filter(x => x !== c)] : [c] };
+const firstBin = (t, id, get) => { for (const x of kin(t, id)) { const o = LOOK.get(t + '|' + x), b = o ? get(o) : null; if (b != null) return b } return null };
 // No color given means any color: whichever bin has the part will do.
-const binFor = (t, id, c) => { const o = LOOK.get(pkey(t, id)); return o ? (o.c.get(c) ?? o.all ?? (c ? null : [...o.c.values()][0] ?? null)) : null };
-const binOf = (t, id) => { const o = LOOK.get(pkey(t, id)); return o ? (o.all ?? [...o.c.values()][0] ?? null) : null };
+const binFor = (t, id, c) => firstBin(t, id, o => o.c.get(c) ?? o.all ?? (c ? null : [...o.c.values()][0] ?? null));
+const binOf = (t, id) => firstBin(t, id, o => o.all ?? [...o.c.values()][0] ?? null);
+// Every bin the part is in, in any color.
+function binsOf(t, id) { for (const x of kin(t, id)) { const o = LOOK.get(t + '|' + x); if (o) return [...new Set([...(o.all != null ? [o.all] : []), ...o.c.values()])] } return [] }
+// How many other molds of the part are found in this bin through it.
+const molds = (t, id, tag) => kin(t, id).slice(1).filter(x => !LOOK.has(t + '|' + x) && binOf(t, x) === tag).length;
 const same = (p, t, id) => p.t === t && canon(t, p.id) === canon(t, id);
 function ensureBin(tag) { return S.bins[tag] || (S.bins[tag] = { id: tag, parts: [], at: now() }) }
 // A part and color lives in one bin. A specific color beats "all colors" elsewhere.
@@ -179,8 +190,9 @@ function assign(tag, t, id, colors) {
   // A mapped part is no longer an exception, in any color "all colors" covers.
   const n = S.exc.length;
   S.exc = S.exc.filter(x => !(x.kind !== 'color' && same(x, t, id) && (colors === 'all' || colors.includes(x.c))));
-  if (S.exc.length !== n) save('exc');
   relook(); save('bins');
+  S.exc = S.exc.filter(x => !(x.kind === 'unassigned' && binFor(x.t, x.id, x.c) != null));
+  if (S.exc.length !== n) save('exc');
   return moved;
 }
 let undoKeys = [];
@@ -189,12 +201,13 @@ function restore(o) { for (const k in o) { S[k] = o[k]; save(k) } relook(); draw
 
 // ---------------- UI helpers ----------------
 let toastT = 0, toastUndo = null;
-function toast(text, undo, ms = 6000) {
+// extra: a second button, {label, fn}.
+function toast(text, undo, ms = 6000, extra = null) {
   const t = $('#toast');
   clearTimeout(toastT); toastUndo = undo || null;
-  t.innerHTML = `<span>${E(text)}</span>${undo ? '<button id="undo">Undo</button>' : ''}<i></i>`;
+  t.innerHTML = `<span>${E(text)}</span>${extra ? `<button id="textra">${E(extra.label)}</button>` : ''}${undo ? '<button id="undo">Undo</button>' : ''}<i></i>`;
+  if (extra) t.querySelector('#textra').onclick = () => { dropToast(); extra.fn() };
   t.hidden = false;
-  document.body.classList.toggle('nofull', !$('#full').hidden || $('#tabs').hidden);
   const bar = t.querySelector('i');
   bar.animate([{ width: '100%' }, { width: '0%' }], { duration: undo ? ms : 2500, easing: 'linear' });
   if (undo) $('#undo').onclick = () => { const u = toastUndo; toastUndo = null; t.hidden = true; u && u() };
@@ -211,8 +224,24 @@ function confirmBox(title, ok = 'Delete', danger = true, cancel = 'Cancel') {
     m.querySelector('[data-v="0"]').focus(); guard();
   });
 }
+// Asks for a whole number from 0 to max. Null when cancelled.
+function askNumber(title, max) {
+  return new Promise(res => {
+    const m = $('#modal'), s = $('#mscrim');
+    m.innerHTML = `<h2>${E(title)}</h2><div style="display:flex;gap:8px"><button class="ib" data-d="-1" aria-label="Less" style="font-size:22px">−</button><input id="mNum" type="number" inputmode="numeric" min="0" max="${max}" step="1" placeholder="0" aria-label="Number found" style="text-align:center;font-weight:700"><button class="ib" data-d="1" aria-label="More" style="font-size:22px">+</button></div>
+     <div class="row2"><button class="btn sec" data-v="0">Cancel</button><button class="btn pri" data-v="1">Save</button></div>`;
+    m.hidden = s.hidden = false;
+    const inp = $('#mNum'), val = () => Math.min(max, Math.max(0, Math.round(+inp.value) || 0));
+    const done = v => { m.hidden = s.hidden = true; res(v) };
+    m.onclick = e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.d) inp.value = Math.min(max, Math.max(0, val() + +b.dataset.d)); else done(b.dataset.v === '1' ? val() : null) };
+    inp.onkeydown = e => { if (e.key === 'Enter') done(val()) };
+    s.onclick = () => done(null);
+    inp.focus(); guard();
+  });
+}
 let sheetClose = null;
 function sheet(html, onClose) {
+  dropToast();
   const sh = $('#sheet'), sc = $('#scrim');
   sh.innerHTML = '<div class="grab"></div>' + html;
   sh.hidden = sc.hidden = false;
@@ -279,6 +308,7 @@ function draw() {
   $('#tabs').hidden = m === 'page' || m === 'assign';
   $('#cam').style.bottom = m === 'assign' ? '0' : '';
   for (const b of $('#tabs').children) { if (b.dataset.tab === S.ui.tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current') }
+  document.body.classList.toggle('nofull', $('#tabs').hidden);
   badge();
   if (m === 'scan') drawIntro();
   if (m === 'pick') drawPickBar();
@@ -306,6 +336,8 @@ const reader = (() => {
   return { ask, ready };
 })();
 const vis = new Map();       // tag -> {c: corners, t}
+const shelfSt = {};          // scratch for Core.shelfSee
+const way = { tag: null, pin: null, frame: [], at: 0, lost: 0, key: '' };
 const seenSince = new Map(); // tag -> first seen since the last pick action
 let ver = 0;
 const Cam = {
@@ -339,7 +371,7 @@ const Cam = {
     this.stream.getTracks().forEach(t => t.stop());
     this.stream = null; vid.srcObject = null; this.torch = false;
     try { this.lock?.release() } catch (e) {}
-    vis.clear(); layout();
+    vis.clear(); way.frame = []; layout();
   },
   async setTorch(on) {
     const tr = this.stream?.getVideoTracks()[0]; if (!tr) return;
@@ -358,14 +390,18 @@ const Cam = {
       let b; try { b = await createImageBitmap(vid) } catch (e) { continue }
       const r = await reader.ask({ bmp: b }, [b]);
       if (r.err) { camMsg('Tag reader stopped'); break }
-      const t = now();
+      const t = now(), frame = [];
       for (const g of r.tags) {
         if (!g.corners || g.id > 586) continue;
+        frame.push(Core.shelfTag(g.id, quadOf(g.corners).map(p => [p.x, p.y])));
         vis.set(g.id, { c: g.corners, t });
         if (!seenSince.has(g.id)) seenSince.set(g.id, t);
       }
       for (const [id, v] of vis) if (t - v.t > 700) vis.delete(id);
-      try { layout() } catch (e) { console.error(e) }
+      try {
+        if (frame.length) { way.frame = frame; way.at = t; if (Core.shelfSee(S.places, frame, shelfSt, t)) save('places') }
+        layout();
+      } catch (e) { console.error(e) }
     }
     } finally { this.busy = false }
   },
@@ -406,18 +442,20 @@ function layout() {
   const ov = $('#ov'), svg = $('#rings');
   const m = mode();
   if (!(m === 'scan' || m === 'pick' || m === 'assign') || !vid.videoWidth) {
-    for (const el of cards.values()) el.remove(); cards.clear(); svg.innerHTML = ''; return;
+    for (const el of cards.values()) el.remove(); cards.clear(); svg.innerHTML = ''; $('#way').hidden = true; return;
   }
   const W = ov.clientWidth, H = ov.clientHeight, vw = vid.videoWidth, vh = vid.videoHeight;
   const s = Math.max(W / vw, H / vh), ox = (W - vw * s) / 2, oy = (H - vh * s) / 2;
   const top = topInset();
   const solo = vis.size === 1;
   let rings = '';
+  const on = new Set();
   for (const [id, el] of cards) if (!vis.has(id)) { el.remove(); cards.delete(id) }
   for (const [id, v] of vis) try {
     let q = quadOf(v.c).map(p => [ox + p.x * s, oy + p.y * s]);
     const cx = q.reduce((t, p) => t + p[0], 0) / 4, cy = q.reduce((t, p) => t + p[1], 0) / 4;
     if (cx < 0 || cx > W || cy < top || cy > H) { const el = cards.get(id); if (el) { el.remove(); cards.delete(id) } continue }
+    on.add(id);
     const area = Math.abs(q.reduce((t, p, i) => { const n = q[(i + 1) % 4]; return t + p[0] * n[1] - n[0] * p[1] }, 0)) / 2;
     let side = Math.sqrt(area);
     const st = tagState(id, m);
@@ -437,14 +475,120 @@ function layout() {
     }
     if (!el.hidden) el.style.transform = homography(q);
   } catch (e) { console.error(e) }
+  rings += drawWay(m, on, { W, H, s, ox, oy, top });
   svg.innerHTML = rings;
 }
 addEventListener('resize', layout);
+// ---------------- the way to a bin ----------------
+// Bins wanted right now: parts left to pick, or parts in hand to put away.
+function wayWants(m) {
+  if (m === 'pick') return [...new Set(S.session.items.filter(it => it.st === 'open' && it.bin != null).map(it => it.bin))];
+  return m === 'scan' ? [...new Set(S.ui.hand.flatMap(h => binsOf(h.t, h.id)))] : [];
+}
+// The button at the bottom of the camera: which bin is next and which way it
+// is, from where its tag was last seen next to the tags in view. Hidden while a
+// wanted bin is in view, since that one is lit.
+function drawWay(m, on, g) {
+  const el = $('#way'), wants = wayWants(m);
+  if (way.pin != null && !wants.includes(way.pin)) way.pin = null;
+  if (!wants.length || (way.pin != null ? on.has(way.pin) : wants.some(b => on.has(b)))) { if (way.pin != null && on.has(way.pin)) way.pin = null; el.hidden = true; way.lost = 0; return '' }
+  const t = now(), cx = (g.W / 2 - g.ox) / g.s, cy = ((g.top + g.H) / 2 - g.oy) / g.s;
+  const frame = t - way.at < 1500 ? way.frame : [];
+  let hits = (way.pin != null ? [way.pin] : wants).map(id => { const h = Core.shelfFind(S.places, frame, id); return h && { id, ...h, far: Math.hypot(h.x - cx, h.y - cy) / Math.max(1, Math.hypot(...h.tag.u)) } }).filter(Boolean);
+  hits.sort((a, b) => a.far - b.far);
+  // Stay with the same bin unless another is clearly closer.
+  const was = hits.find(h => h.id === way.tag);
+  let hit = was && was.far < hits[0].far * 1.5 ? was : hits[0], ring = '';
+  const from = frame.find(a => S.places[a.id]);
+  const tag = hit ? hit.id : way.pin ?? (wants.includes(way.tag) && !from ? way.tag : Core.shelfRoute(S.places, wants, from ? from.id : null)[0]);
+  if (tag !== way.tag) { way.tag = tag; way.lost = 0 }
+  if (hit) {
+    // It should be right here but isn't: the bin was moved, so forget its place.
+    const x = g.ox + hit.x * g.s, y = g.oy + hit.y * g.s, size = Math.hypot(...hit.tag.u) * g.s;
+    const here = x > g.W * .15 && x < g.W * .85 && y > g.top + (g.H - g.top) * .12 && y < g.top + (g.H - g.top) * .88;
+    if (here) ring = `<circle cx="${x}" cy="${y}" r="${size * .6}" fill="none" stroke="#F5C518" stroke-width="3" stroke-dasharray="6 7"/>`;
+    if (here && size > 35 && t - way.at < 300) {
+      way.lost ||= t;
+      if (t - way.lost > 2500) { delete S.places[hit.id]; save('places'); way.lost = 0; way.pin = null; toast(`#${hit.id} was here. Show it to the camera once to find it again.`, null, 4000); hit = null; ring = '' }
+    } else way.lost = 0;
+  }
+  const b = S.bins[tag], n = m === 'pick' ? wants.length : 0, key = [tag, b && b.name, n, m].join('|');
+  if (way.key !== key) { way.key = key; el.innerHTML = `<span id="wayA">${ICON('arrow')}</span><b>#${tag}${b && b.name ? ' ' + E(b.name) : ''}</b>${n > 1 ? `<span class="sm muted">${n} bins left</span>` : ''}` }
+  el.hidden = false; el.setAttribute('aria-label', `Next bin ${tag}`);
+  const a = $('#wayA'); a.hidden = !hit;
+  if (hit) a.style.transform = `rotate(${Math.atan2(hit.y - cy, hit.x - cx)}rad)`;
+  return ring;
+}
+$('#way').onclick = () => {
+  if (mode() !== 'pick') return open({ t: 'bin', tag: way.tag });
+  // Bins left, in walking order from here. Tap one to be led to it.
+  const from = way.frame.find(a => S.places[a.id]);
+  const ids = Core.shelfRoute(S.places, wayWants('pick'), from ? from.id : null);
+  const sh = sheet(`<div class="hd"><h1>${ids.length} bins left</h1></div><div class="list">${ids.map(id => {
+    const its = binItems(id).filter(([it]) => it.st === 'open'), b = S.bins[id];
+    return `<button class="li" data-way="${id}"><b>#${id}</b><span class="grow"><b>${E(b && b.name || nm(its[0][0].type, its[0][0].id))}</b><span class="sm muted">${its.length} part${its.length > 1 ? 's' : ''}${S.places[id] ? '' : ' · not seen yet'}</span></span></button>` }).join('')}</div>`);
+  sh.onclick = e => { const b = e.target.closest('[data-way]'); if (b) { way.pin = +b.dataset.way; closeSheet(); layout() } };
+};
+
+// ---------------- put away ----------------
+// Parts in hand (S.ui.hand): each one found in search lights up its bin. With
+// several, every bin lights up and the button leads to the nearest.
+function takeInHand(t, id) {
+  if (!S.ui.hand.some(h => same(h, t, id))) S.ui.hand.push({ t, id: canon(t, id) });
+  $('#q').value = ''; way.pin = null; save('ui'); draw();
+}
+function putAway(k) {
+  const before = snap('ui'), h = S.ui.hand[k]; if (!h) return;
+  S.ui.hand.splice(k, 1); save('ui'); buzz(); draw();
+  toast(`${nm(h.t, h.id)} put away`, () => restore(before));
+}
+function drawHand() {
+  const el = $('#hand');
+  // Other part numbers load a moment later: until then a part can look unmapped.
+  if (BUILTIN) S.ui.hand = S.ui.hand.filter(h => binsOf(h.t, h.id).length);
+  const hand = S.ui.hand;
+  el.hidden = !hand.length;
+  el.innerHTML = hand.map((h, k) => `<div class="chip hnd"><button data-hb="${k}" aria-label="Open bin of ${E(nm(h.t, h.id))}"><span class="th" style="width:32px;height:32px">${img(h.t, h.id, 0)}</span><span class="hn">${E(nm(h.t, h.id))}</span><b>#${binsOf(h.t, h.id).join(' #')}</b></button><button data-hx="${k}" aria-label="Remove ${E(nm(h.t, h.id))}">${ICON('x')}</button></div>`).join('');
+  el.onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.hx != null) { S.ui.hand.splice(+b.dataset.hx, 1); save('ui'); draw() }
+    else { const h = S.ui.hand[+b.dataset.hb]; open({ t: 'bin', tag: binOf(h.t, h.id), hl: pkey(h.t, h.id) }) }
+  };
+}
+
+// ---------------- real size ----------------
+const sizeOf = (t, id) => t === 'P' ? Core.studSize(pname(t, id)) : null;
+const sizeBtn = (t, id, cls = 'ib') => sizeOf(t, id) ? `<button class="${cls}" data-size="${E(t)}|${E(id)}" aria-label="Real size of ${E(nm(t, id))}">${ICON('ruler')}</button>` : '';
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-size]'); if (!b) return;
+  e.stopPropagation(); const [t, id] = b.dataset.size.split('|'); sizeSheet(t, id);
+}, true);
+// The part's length at real size, to hold a piece against. A page can't know how
+// big a screen's pixels are, so the first time a 2 x 4 brick sets the scale.
+function sizeSheet(t, id, fit = !S.cfg.pxmm) {
+  const [w, l] = sizeOf(t, id), STUD = 8;
+  if (fit) {
+    const px0 = S.cfg.pxmm || 6.3;
+    const sh = sheet(`<div class="hd"><h1>Lay a 2×4 brick here</h1></div><div id="szB" style="align-self:center;border-radius:4px;background:var(--acc)"></div>
+     <input type="range" id="szR" min="3" max="10" step="0.02" value="${px0}" aria-label="Size" style="padding:0"><span class="sm muted">Slide until the box is the size of the brick</span><button class="btn pri" id="szOk">Done</button>`);
+    const show = () => { const v = +$('#szR').value; $('#szB').style.width = v * 31.8 + 'px'; $('#szB').style.height = v * 15.8 + 'px' };
+    $('#szR').oninput = show; show();
+    $('#szOk').onclick = () => { S.cfg.pxmm = +$('#szR').value; save('cfg'); sizeSheet(t, id, false) };
+    return sh;
+  }
+  const k = S.cfg.pxmm * STUD, long = l * k, up = long > innerWidth - 32, fits = !up || long < innerHeight * .85 - 150;
+  const n = Math.floor(l), marks = Array.from({ length: n }, (_, i) => `<i style="${up ? 'top' : 'left'}:${(i + 1) * k}px"><em>${i + 1}</em></i>`).join('');
+  sheet(`<div class="hd"><h1>${E(nm(t, id))}</h1><button class="btn ghost" id="szFit" style="height:36px;padding:0 12px;font-size:13px">Set size</button></div>
+   ${fits ? `<div class="size ${up ? 'up' : ''}" style="${up ? `height:${long}px;width:${Math.min(w * k, innerWidth - 80)}px` : `width:${long}px;height:${Math.min(w * k, innerHeight * .5)}px`}">${marks}</div>` : `<span class="muted">${l} studs, ${Math.round(l * STUD)} mm. Longer than this screen.</span>`}`);
+  $('#szFit').onclick = () => sizeSheet(t, id, true);
+}
+
 function binItems(id) {
   const s = S.session; if (!s) return [];
   return s.items.map((it, i) => [it, i]).filter(([it]) => it.bin === id);
 }
 function tagState(id, m) {
+  if (m === 'scan' && S.ui.hand.length) return S.ui.hand.some(h => binsOf(h.t, h.id).includes(id)) ? { ring: '#F5C518', w: 6 } : { ring: 'rgba(154,163,174,.5)', w: 2 };
   if (m === 'scan') return S.bins[id] ? { ring: '#E6E8EB' } : { ring: '#F5C518', dash: 1 };
   if (m === 'assign') return { ring: '#F5C518', w: 4 };
   const its = binItems(id);
@@ -471,6 +615,12 @@ function card(id, m, tier, solo) {
     const b = S.bins[id], here = b && b.parts.some(p => same(p, cur.t, cur.id) && (p.c === 'all' || p.c.includes(cur.c)));
     return { cls: 'map g1' + (here ? ' here' : ''), act: 'map', label: `Map ${nm(cur.t, cur.id)} to bin ${id}`, html: here ? ICON('check') : '<span class="lb">Map</span>' };
   }
+  if (m === 'scan' && S.ui.hand.length) {
+    const mine = S.ui.hand.map((h, k) => [h, k]).filter(([h]) => binsOf(h.t, h.id).includes(id));
+    if (!mine.length) return null;
+    const r = cells(mine, ([h, k]) => `<button class="c nmd" data-act="put" data-i="${k}" aria-label="${E(nm(h.t, h.id))} put away"><span class="p">${img(h.t, h.id, 0, 1)}</span>${tier ? `<span class="t">${E(nm(h.t, h.id))}</span>` : ''}</button>`, 'data-act="put" data-i="' + mine[0][1] + '"');
+    return { cls: r.g + ' lit', act: 'put', label: `Bin ${id}`, html: r.html };
+  }
   if (m === 'scan') {
     const b = S.bins[id];
     if (!b || !b.parts.length && !b.img) return { cls: 'new g1', act: 'bin', label: `New bin ${id}`, html: (tier ? ICON('plus') : '+') + binName(id, solo) };
@@ -493,8 +643,8 @@ function card(id, m, tier, solo) {
   const multi = S.session.src.length > 1;
   const r = cells(open, ([it, i]) => {
     const name = tier === 2 || Core.lookalike(pname(it.type, it.id)) ? nm(it.type, it.id) : '';
-    return `<button class="c${name ? ' nmd' : ''}" data-act="pick" data-i="${i}" aria-label="Pick ${E(nm(it.type, it.id))}"><span class="p">${img(it.type, it.id, it.color, 1)}<span class="q">${E(tier ? qtyTxt(it) : '×' + it.qty)}</span></span>` +
-      (name ? `<span class="t">${E(name)}</span>` : '') + (multi && tier ? `<span class="s" style="background:${SRC_COL[it.src % 6]}"></span>` : '') + `</button>`;
+    return `<span class="cw">${tier === 2 ? sizeBtn(it.type, it.id, 'z') : ''}<button class="c${name ? ' nmd' : ''}" data-act="pick" data-i="${i}" aria-label="Pick ${E(nm(it.type, it.id))}"><span class="p">${img(it.type, it.id, it.color, 1)}<span class="q">${E(tier ? qtyTxt(it) : '×' + it.qty)}</span></span>` +
+      (name ? `<span class="t">${E(name)}</span>` : '') + (multi && tier ? `<span class="s" style="background:${SRC_COL[it.src % 6]}"></span>` : '') + `</button></span>`;
   }, '');
   const x = tier === 2 && open.length === 1 ? `<button class="x" data-act="miss" data-i="${open[0][1]}" aria-label="Not available">${ICON('x')}</button>` : '';
   return { cls: r.g, act: open.length === 1 ? 'pick' : '', label: `Bin ${id}`, html: r.html + x + (open.length > 1 ? binName(id, solo) : '') };
@@ -511,6 +661,7 @@ $('#ov').onclick = e => {
   // A second tap right after picking the last part must not open anything.
   else if (a === 'binlist') { if (now() - lastPick > 1200) binList(tag) }
   else if (a === 'map') mapHere(tag);
+  else if (a === 'put') putAway(i);
 };
 
 // ---------------- scan search ----------------
@@ -541,7 +692,7 @@ $('#results').onclick = e => {
   closeResults(); $('#q').blur();
   if (b.dataset.bin) return open({ t: 'bin', tag: +b.dataset.bin });
   const t = b.dataset.t, id = b.dataset.id, bin = binOf(t, id);
-  if (bin != null) open({ t: 'bin', tag: bin, hl: pkey(t, id) });
+  if (bin != null) takeInHand(t, id);
   else startAssign({ t, id, c: 0, from: 'search' });
 };
 document.addEventListener('pointerdown', e => { if (!e.target.closest('#results,#scanBar')) closeResults() });
@@ -675,10 +826,11 @@ function startPick(keys) {
   } });
   if (!items.length) return toast('Nothing left to pick');
   if (S.session && S.session.done) keepReport();
-  items.sort((a, b) => (a.bin ?? 1e9) - (b.bin ?? 1e9));
+  const at = new Map(Core.shelfRoute(S.places, [...new Set(items.map(i => i.bin).filter(b => b != null))]).map((b, k) => [b, k]));
+  items.sort((a, b) => (at.get(a.bin) ?? 1e9) - (at.get(b.bin) ?? 1e9));
   S.session = { at: now(), last: now(), active: 0, src: lists.map(l => ({ key: l.key, name: l.name, ref: l.ref ?? null })), items, full, est: 0, choice: {} };
   S.session.est = estimate(items);
-  seenSince.clear();
+  seenSince.clear(); way.tag = way.pin = null;
   save('session'); go('pick');
 }
 // Finished picks move to Reports, newest first.
@@ -710,14 +862,26 @@ function missItem(i) {
   timing(it);
   it.st = 'missing'; it.t = now();
   save('session'); buzz(); ver++; layout(); drawPickBar(); badge();
-  toast(`${nm(it.type, it.id)} not available`, () => restore(before));
+  toast(`${nm(it.type, it.id)} missing`, () => restore(before), 6000, it.qty > 1 ? { label: 'Found some', fn: () => foundSome(i, before) } : null);
+}
+// Fewer than wanted: it.got is how many were found, and only the rest is missing.
+const lack = it => it.qty - (it.st === 'picked' ? it.qty : it.got || 0);
+async function foundSome(i, before) {
+  const s = S.session, n = await askNumber(`Found how many of ${s.items[i].qty}?`, s.items[i].qty);
+  const it = s.items[i];
+  if (n == null || S.session !== s || it.st !== 'missing') return;
+  delete it.got;
+  if (n >= it.qty) it.st = 'picked'; else if (n) it.got = n;
+  undoKeys = ['session', 'stats'];
+  save('session'); ver++; if (S.ui.page) drawPage(); else { layout(); drawPickBar() } badge();
+  toast(`${nm(it.type, it.id)} · ${n} of ${it.qty} found`, () => restore(before));
 }
 // Undo a pick after its toast is gone.
 function reopenItem(i) {
   const s = S.session, it = s.items[i]; if (!it || it.st === 'open') return;
   const st = S.stats[it.bin];
   if (it.st === 'picked' && st && it.dur != null) { st.n = Math.max(0, st.n - 1); st.ms = Math.max(0, st.ms - it.dur); st.picks = Math.max(0, st.picks - 1) }
-  it.st = 'open'; delete it.dur; delete it.t; it.bin = binFor(it.type, it.id, it.color);
+  it.st = 'open'; delete it.dur; delete it.t; delete it.got; it.bin = binFor(it.type, it.id, it.color);
   save('session', 'stats'); ver++; layout(); drawPickBar(); badge();
 }
 function badge() { const n = S.session && !S.session.done ? S.session.items.filter(i => i.st === 'open').length : 0; $('#pickBadge').hidden = !n; $('#pickBadge').textContent = n }
@@ -762,14 +926,13 @@ async function finish() {
   save('session', 'ui'); queueResults(s); open({ t: 'report' });
 }
 function binList(tag) {
-  dropToast();
   const its = binItems(tag).sort((a, b) => (a[0].st !== 'open') - (b[0].st !== 'open'));
   const b = S.bins[tag];
   const sh = sheet(`<div class="hd"><h1>#${tag}${b && b.name ? ' ' + E(b.name) : ''}</h1></div><div class="list">${its.map(([it, i]) => {
     const open = it.st === 'open';
     return `<div class="mrow"><button data-act="${open ? 'pick' : 'reopen'}" data-i="${i}" style="flex:1;display:flex;align-items:center;gap:10px;text-align:left;min-height:44px${open ? '' : ';opacity:.55'}"><span class="th">${img(it.type, it.id, it.color)}</span>
      <span class="grow"><b>${E(nm(it.type, it.id))}</b><span class="sm muted" style="display:flex;align-items:center;gap:6px"><span class="dot" style="background:${chex(it.color)}"></span>${E(cname(it.color))} ${E(qtyTxt(it))}</span></span>
-     ${open ? '' : `<span class="sm" style="font-weight:700">${it.st === 'picked' ? 'Picked' : 'Missing'} · undo</span>`}</button>${open ? `<button class="ib" data-act="miss" data-i="${i}" aria-label="Not available">${ICON('x')}</button>` : ''}</div>` }).join('')}</div>`);
+     ${open ? '' : `<span class="sm" style="font-weight:700">${it.st === 'picked' ? 'Picked' : it.got ? `${it.got} of ${it.qty}` : 'Missing'} · undo</span>`}</button>${sizeBtn(it.type, it.id)}${open ? `<button class="ib" data-act="miss" data-i="${i}" aria-label="Not available">${ICON('x')}</button>` : ''}</div>` }).join('')}</div>`);
   sh.onclick = e => {
     const b = e.target.closest('[data-act]'); if (!b) return;
     closeSheet();
@@ -793,7 +956,7 @@ function pageBin(f, p) {
    <div class="list" id="bparts">${b.parts.map((pt, k) => `
     <div class="card" style="padding:12px;display:flex;flex-direction:column;gap:10px;${p.hl && p.hl === pkey(pt.t, pt.id) ? 'border-color:var(--acc)' : ''}">
      <div style="display:flex;align-items:center;gap:10px">${b.parts.length > 1 ? `<button class="grip" data-grip="${k}" aria-label="Drag to reorder">${ICON('grip')}</button>` : ''}<span class="th">${img(pt.t, pt.id, pt.c === 'all' ? 0 : pt.c[0])}</span>
-      <span style="display:flex;flex-direction:column;flex:1">${(([ti, no]) => `<b>${ti}</b><span class="sm muted">${no}</span>`)(label(pt.t, pt.id))}</span>
+      <span style="display:flex;flex-direction:column;flex:1">${(([ti, no]) => `<b>${ti}</b><span class="sm muted">${sub(no, (n => n ? `+${n} mold variant${n > 1 ? 's' : ''}` : '')(molds(pt.t, pt.id, tag)))}</span>`)(label(pt.t, pt.id))}</span>${sizeBtn(pt.t, pt.id)}
       <button class="ib" style="border:0;background:none" data-rm="${k}" aria-label="Remove ${E(nm(pt.t, pt.id))}">${ICON('x')}</button></div>
      <div style="display:flex;gap:6px;flex-wrap:wrap">${pt.c === 'all'
       ? `<button class="chip on" data-some="${k}">All colors</button>`
@@ -925,19 +1088,19 @@ function pageReport(f) {
     <div class="tile" style="${miss.length ? 'background:#2A1E14;border-color:#5A3A1E' : ''}"><span class="big" style="${miss.length ? 'color:var(--warn)' : ''}">${miss.length}</span><span class="sm muted">Missing</span></div></div>
    ${slow.length ? `<div class="card" style="padding:12px;display:flex;flex-direction:column;gap:8px"><span class="lbl" style="padding:0">Slowest bins</span>
     ${slow.map(([b, ms]) => `<div style="display:flex;align-items:center;gap:10px;font-size:13px"><b style="width:44px">#${b}</b><span class="bar6"><i style="width:${ms / mx * 100}%;background:var(--warn)"></i></span><span class="muted" style="width:36px;text-align:right">${Math.round(ms / 1000)}s</span></div>`).join('')}</div>` : ''}
-   ${miss.length ? `<div class="list"><span class="lbl">Missing</span>${miss.map(([it, i]) => `
-    <div class="mrow"><span class="th" style="width:36px;height:36px">${img(it.type, it.id, it.color)}</span>
-     <a href="https://www.bricklink.com/v2/catalog/catalogitem.page?${it.type}=${encodeURIComponent(it.id)}${it.color ? '&C=' + it.color : ''}#T=P" target="_blank" rel="noopener" style="display:flex;flex-direction:column;flex:1;color:inherit;text-decoration:none">${(([ti, no]) => `<b style="font-size:13px">${ti} <span class="muted" style="font-weight:500">×${it.qty}</span></b><span class="sm muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${sub(no, E(cname(it.color)))}</span>`)(label(it.type, it.id))}</a>
-</div>`).join('')}</div>` : ''}
    ${s.src.some(x => x.ref != null) ? `<div class="sm muted" id="rSync" style="display:flex;align-items:center;gap:6px">${ICON('sync')}${sentState(s)}</div>` : ''}
-   <div class="stack" style="margin-top:auto;gap:8px">
+   <div class="stack" style="gap:8px">
     ${miss.length ? `<span class="lbl">Export missing part lists</span><div class="row2"><button class="btn pri" id="rXml">${ICON('down')}BL</button><button class="btn sec" id="rCopy">Copy BL</button><button class="btn sec" id="rCsv">${ICON('down')}PAB</button></div><span class="sm muted" id="rLeft"></span>` : ''}
     <button class="btn ghost" id="rFill">${ICON('down')}Export WL with quantities filled</button>
-    ${kept.map(l => `<button class="btn ghost" data-dl="${l.key}">${ICON('trash')}Delete list${kept.length > 1 ? ' · ' + E(l.name) : ''}</button>`).join('')}</div>`;
+    ${kept.map(l => `<button class="btn ghost" data-dl="${l.key}">${ICON('trash')}Delete list${kept.length > 1 ? ' · ' + E(l.name) : ''}</button>`).join('')}</div>
+   ${miss.length ? `<div class="list"><span class="lbl">Missing</span>${miss.map(([it, i]) => `
+    <div class="mrow"><span class="th" style="width:36px;height:36px">${img(it.type, it.id, it.color)}</span>
+     <a href="https://www.bricklink.com/v2/catalog/catalogitem.page?${it.type}=${encodeURIComponent(it.id)}${it.color ? '&C=' + it.color : ''}#T=P" target="_blank" rel="noopener" style="display:flex;flex-direction:column;flex:1;color:inherit;text-decoration:none">${(([ti, no]) => `<b style="font-size:13px">${ti} <span class="muted" style="font-weight:500">×${lack(it)}${it.got ? ` of ${it.qty}` : ''}</span></b><span class="sm muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${sub(no, E(cname(it.color)))}</span>`)(label(it.type, it.id))}</a>
+</div>`).join('')}</div>` : ''}`;
   const name = fileName(s.src.map(x => x.name).join('+'));
   // Exports use BrickLink's own part numbers, whatever the list came with.
   const out = it => ({ type: it.type, id: canon(it.type, it.id), color: it.color, qty: it.qty, ...(it.cond ? { cond: it.cond } : {}), ...(it.max ? { max: it.max } : {}), ...(it.rem ? { rem: it.rem } : {}) });
-  const missing = () => Core.mergeItems(miss.map(([it]) => out(it)));
+  const missing = () => Core.mergeItems(miss.map(([it]) => ({ ...out(it), qty: lack(it) })));
   if ($('#rXml')) $('#rXml').onclick = () => download(`missing-${name}.xml`, Core.wantedXml(missing()), 'application/xml');
   if ($('#rCopy')) $('#rCopy').onclick = async () => { try { await navigator.clipboard.writeText(Core.wantedXml(missing())); toast('Copied. Paste under BrickLink XML format.') } catch (e) { toast('Copy failed') } };
   if ($('#rCsv')) {
@@ -957,7 +1120,7 @@ function pageReport(f) {
   $('#rFill').onclick = () => s.src.forEach((src, k) => {
     const rows = [...its, ...(s.full || [])].filter(it => it.src === k).map(it => {
       const had = it.filled || 0, qty = it.st ? it.qty + had : it.qty;
-      return { ...out(it), qty, filled: Math.min(qty, had + (it.st === 'picked' ? it.qty : 0)) };
+      return { ...out(it), qty, filled: Math.min(qty, had + (it.st ? it.qty - lack(it) : 0)) };
     });
     download(`filled-${fileName(src.name)}.xml`, Core.wantedXml(Core.mergeItems(rows)), 'application/xml');
   });
@@ -1069,7 +1232,7 @@ function drawData() {
     <div class="li" style="padding-right:10px">${ICON('book')}<span class="grow"><b>Search shows</b></span>
      <button class="chip ${S.cfg.duplo ? 'on' : ''}" data-flag="duplo" aria-pressed="${!!S.cfg.duplo}">Duplo</button><button class="chip ${S.cfg.decor ? 'on' : ''}" data-flag="decor" aria-pressed="${!!S.cfg.decor}">Decorated</button></div>
    </div>
-   <div class="list"><span class="lbl">Backup · ${Object.keys(S.bins).length} bins · ${S.cfg.backupAt ? 'last ' + ago(S.cfg.backupAt) + ' ago' : 'never backed up'}</span><div class="row2"><button class="btn sec" id="dExp">Export</button><label class="btn ghost" style="flex:1;cursor:pointer;color:var(--ink)">Restore<input type="file" id="dImp" accept=".json,application/json" hidden></label></div></div>
+   <div class="list"><span class="lbl"${needBackup() ? ' style="color:var(--warn)"' : ''}>Backup · ${Object.keys(S.bins).length} bins · ${S.cfg.backupAt ? 'last ' + ago(S.cfg.backupAt) + ' ago' : 'never backed up'}</span><div class="row2"><button class="btn sec" id="dExp">Export</button><label class="btn ghost" style="flex:1;cursor:pointer;color:var(--ink)">Restore<input type="file" id="dImp" accept=".json,application/json" hidden></label></div></div>
   </div>`;
   $('#dFile').onchange = e => { importFiles([...e.target.files]); e.target.value = '' };
   v.querySelectorAll('[data-sel]').forEach(c => c.onchange = () => { c.checked ? sel.add(c.dataset.sel) : sel.delete(c.dataset.sel); S.ui.sel = [...sel]; save('ui'); drawData() });
@@ -1106,11 +1269,21 @@ async function mapCommon(kind) {
   if (!ids.length && todo.length) { ids = todo; const again = new Set(todo); S.cfg.skipped = S.cfg.skipped.filter(id => !again.has(id)); save('cfg') }
   if (!startMap(ids.map(id => ({ t: 'P', id, cs: [0] })), 'common')) toast('All mapped');
 }
+// Bin changes more than 2 days old that no backup has. Closing it waits 2 more days.
+const needBackup = () => !!S.cfg.mapAt && Object.keys(S.bins).length > 0 && now() - S.cfg.mapAt > 2 * DAY && now() - (S.cfg.nagAt || 0) > 2 * DAY;
 // Until 50 parts are mapped, the scan screen offers the common lists.
 const mappedCount = () => LOOK.size;
 function drawIntro() {
   const el = $('#intro');
-  el.hidden = S.cfg.introOff || mappedCount() >= 50;
+  drawHand();
+  if (needBackup() && !S.ui.hand.length) {
+    el.hidden = false;
+    el.innerHTML = `<div style="display:flex;align-items:center;gap:8px"><b class="grow">${S.cfg.backupAt ? 'Bins changed since the last backup' : 'Bins never backed up'}</b><button class="btn pri" id="nagGo" style="height:40px;padding:0 14px;font-size:14px">Back up</button><button class="ib" id="nagX" style="height:40px;width:40px" aria-label="Later">${ICON('x')}</button></div>`;
+    $('#nagGo').onclick = async () => { await exportAll(); draw() };
+    $('#nagX').onclick = () => { S.cfg.nagAt = now(); save('cfg'); draw() };
+    return layout();
+  }
+  el.hidden = S.cfg.introOff || mappedCount() >= 50 || S.ui.hand.length > 0;
   if (el.hidden) { el.innerHTML = ''; return layout() }
   const fresh = !Object.keys(S.bins).length && S.cfg.nextTag === DEF().cfg.nextTag;
   el.innerHTML = `<div style="display:flex;align-items:center;gap:8px"><b class="grow">Map common parts</b>${fresh ? '<button class="btn ghost" id="inTags" style="height:36px;padding:0 12px;font-size:13px">Print tags first</button>' : ''}<button class="ib" id="inX" style="height:36px;width:36px" aria-label="Hide">${ICON('x')}</button></div>${commonRow()}`;
@@ -1192,7 +1365,7 @@ async function exportAll() {
   const data = {}; for (const k of KEYS) data[k] = S[k];
   data.cfg = { ...S.cfg, token: '' }; // the server token stays on this phone
   download(`bin-scanner-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify({ app: 'lego-bin-scanner', v: 1, at: new Date().toISOString(), data }), 'application/json');
-  S.cfg.backupAt = now(); save('cfg'); if (mode() === 'data') drawData();
+  S.cfg.backupAt = now(); S.cfg.mapAt = 0; save('cfg'); if (mode() === 'data') drawData();
 }
 // Backups are files from outside too: everything is cleaned before use.
 function cleanData(d) {
@@ -1200,7 +1373,8 @@ function cleanData(d) {
   const str = (v, n) => String(v ?? '').slice(0, n);
   const item = i => { const c = Core.cleanItem(i); if (!c) return null; c.st = ['open', 'picked', 'missing'].includes(i.st) ? i.st : 'open';
     c.src = Math.max(0, Math.round(+i.src) || 0); c.bin = Number.isInteger(i.bin) && i.bin >= 0 && i.bin <= 586 ? i.bin : null;
-    if (Number.isFinite(+i.dur)) c.dur = +i.dur; if (Number.isFinite(+i.t)) c.t = +i.t; return c };
+    if (Number.isFinite(+i.dur)) c.dur = +i.dur; if (Number.isFinite(+i.t)) c.t = +i.t;
+    if (c.st === 'missing' && +i.got > 0) c.got = Math.min(c.qty, Math.round(+i.got)); return c };
   const session = x => {
     if (!x || typeof x !== 'object' || !Array.isArray(x.items) || !Array.isArray(x.src)) return null;
     return { at: +x.at || now(), last: +x.last || now(), active: +x.active || 0, est: +x.est || 0, done: x.done ? +x.done : undefined, choice: {},
@@ -1214,6 +1388,7 @@ function cleanData(d) {
     items: Core.cleanItems(l.items), unmapped: [] } : null).filter(l => l && l.items.length);
   o.session = session(d.session);
   o.history = (Array.isArray(d.history) ? d.history : []).map(session).filter(Boolean).slice(0, 20);
+  o.places = Core.cleanPlaces(d.places);
   o.stats = {};
   for (const [k, v] of Object.entries(d.stats && typeof d.stats === 'object' ? d.stats : {})) if (+k >= 0 && +k <= 586 && v) o.stats[+k] = { n: +v.n || 0, ms: +v.ms || 0, picks: +v.picks || 0 };
   o.exc = (Array.isArray(d.exc) ? d.exc : []).map(x => { const c = Core.cleanItem({ type: x && x.t, id: x && x.id, color: x && x.c }); return c && { k: str(x.k, 200), kind: ['unassigned', 'missing', 'color'].includes(x.kind) ? x.kind : 'missing', t: c.type, id: c.id, c: c.color, note: str(x.note, 60), at: +x.at || now() } }).filter(Boolean);
@@ -1222,7 +1397,7 @@ function cleanData(d) {
   const c = d.cfg && typeof d.cfg === 'object' ? d.cfg : {};
   o.cfg = { ...D.cfg, nextTag: Math.min(587, Math.max(0, Math.round(+c.nextTag) || D.cfg.nextTag)), labelMm: Math.min(180, Math.max(10, Math.round(+c.labelMm) || 40)),
     count: Math.min(587, Math.max(1, Math.round(+c.count) || 1)), paper: c.paper === 'a4' ? 'a4' : 'letter', endpoint: str(c.endpoint, 500), token: str(c.token, 500), duplo: c.duplo === true, decor: c.decor === true,
-    introOff: c.introOff === true, backupAt: Math.max(0, +c.backupAt || 0), skipped: (Array.isArray(c.skipped) ? c.skipped : []).slice(0, 5000).map(x => str(x, 60)) };
+    introOff: c.introOff === true, backupAt: Math.max(0, +c.backupAt || 0), mapAt: 0, skipped: (Array.isArray(c.skipped) ? c.skipped : []).slice(0, 5000).map(x => str(x, 60)) };
   o.ui = D.ui;
   o.outbox = []; o.sentRefs = {};
   return o;
@@ -1233,6 +1408,7 @@ async function restoreAll(file) {
   const d = cleanData(o.data), nb = Object.keys(d.bins).length;
   if (!await confirmBox(`Replace everything with ${nb} bins from backup?`, 'Replace')) return;
   // The server connection is only changed if you say so; backups have no token.
+  const pxmm = S.cfg.pxmm; // this screen's size, not the backup's
   const keepServer = { endpoint: S.cfg.endpoint, token: S.cfg.token, outbox: S.outbox };
   let useBackupServer = false;
   if (d.cfg.endpoint && d.cfg.endpoint !== keepServer.endpoint) {
@@ -1240,7 +1416,7 @@ async function restoreAll(file) {
   }
   for (const k of KEYS) { S[k] = d[k]; dirty.add(k) }
   if (useBackupServer) S.cfg.token = d.cfg.token || ''; else { S.cfg.endpoint = keepServer.endpoint; S.cfg.token = keepServer.token }
-  S.outbox = keepServer.outbox; S.sentRefs = {};
+  S.outbox = keepServer.outbox; S.sentRefs = {}; S.cfg.pxmm = pxmm; way.tag = way.pin = null; shelfSt.g = null;
   // Server lists without their server could never be refreshed or finished.
   if (!S.cfg.endpoint) S.lists = S.lists.filter(l => l.fmt !== 'server');
   await flush(); loadCatalog(); relook(); remap(); ver++; draw(); toast('Restored');
@@ -1499,6 +1675,8 @@ function takeLock() {
     await DB.open();
     const d = DEF();
     for (const k of KEYS) { const v = await DB.get(k); S[k] = v === undefined ? d[k] : v }
+    // Bins from before backups were tracked count from when they were made.
+    if (S.cfg.mapAt == null && !S.cfg.backupAt && Object.keys(S.bins).length) S.cfg.mapAt = Math.min(...Object.values(S.bins).map(b => b.at || now()));
     S.cfg = { ...d.cfg, ...S.cfg }; S.ui = { ...d.ui, ...S.ui };
   } catch (e) { console.error(e); toast('Storage unavailable: changes will not be kept') }
   loadCatalog(); relook(); remap();
@@ -1518,5 +1696,5 @@ function takeLock() {
   try { navigator.storage && navigator.storage.persist && navigator.storage.persist() } catch (e) {}
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
-window.__app = { S, draw, vis, layout, startPick, assign, remap, flush, pull, sync, pushOutbox, mapHere, mapQueue, mapCommon, binFor, canon, finish, pickItem, startMap, open, go, find };
+window.__app = { S, way, missItem, takeInHand, sizeSheet, draw, vis, layout, startPick, assign, remap, flush, pull, sync, pushOutbox, mapHere, mapQueue, mapCommon, binFor, canon, finish, pickItem, startMap, open, go, find };
 })();

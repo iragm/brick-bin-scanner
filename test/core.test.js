@@ -59,7 +59,43 @@ const C = require('../src/core.js');
   assert.strictEqual(C.shortName('Tile 1 x 2 with Groove'), 'Tile 1x2');
   assert.strictEqual(C.shortName('Technic Axle 3'), 'Axle 3');
   assert.strictEqual(C.shortName('Technic Brick 1 x 2 [1 Pin Hole]'), 'Technic Brick 1x2');
-  assert.ok(C.lookalike('Tile 1 x 2') && C.lookalike('Technic, Axle  3L') && !C.lookalike('Technic Axle Pin') && !C.lookalike('Brick 2 x 4'));
+  assert.ok(C.lookalike('Tile 1 x 2') && C.lookalike('Technic, Axle  3L') && !C.lookalike('Brick 2 x 4'));
+
+  assert.deepStrictEqual(['Technic Axle 5 with Stop', 'Technic Beam 1 x 7 Thick', 'Tile 2 x 1', 'Technic, Liftarm 1 x 5 Thick', 'Technic Beam 1 x 9 Bent (7 - 3) Thick', 'Technic Axle Pin', 'Plate Special 1 x 1 x 2/3 Half'].map(C.studSize),
+    [[1, 5], [1, 7], [1, 2], [1, 5], null, null, [1, 1]]);
+  assert.ok(['Plate 1 x 6', 'Technic Pin 3/4', 'Technic Beam 1 x 5 Thin'].every(C.lookalike) && !C.lookalike('Technic Brick 1 x 2'));
+
+  // some found: results count both parts of the line
+  assert.deepStrictEqual(C.resultsBody({ src: [{ ref: 'a', name: 'A' }], at: 0, done: 1, items: [{ src: 0, type: 'P', id: '3001', color: 5, qty: 4, got: 3, st: 'missing', bin: 31 }] }, 0).items.map(i => [i.status, i.qty]), [['picked', 3], ['missing', 1]]);
+
+  // shelf: a 6 x 4 wall of tags (1..24), 2.2 wide and 1.8 high, seen through a phone
+  const wall = {}; for (let i = 0; i < 24; i++) wall[i + 1] = [(i % 6) * 2.2, Math.floor(i / 6) * 1.8];
+  const look = (w, cx, cy, turn = 0.2, size = 90) => Object.entries(w).map(([id, [x, y]]) => {
+    const co = Math.cos(turn) * size, si = Math.sin(turn) * size, at = (px, py) => [360 + (px - cx) * co - (py - cy) * si, 640 + (px - cx) * si + (py - cy) * co];
+    return C.shelfTag(+id, [at(x - .5, y - .5), at(x + .5, y - .5), at(x + .5, y + .5), at(x - .5, y + .5)]);
+  }).filter(a => a.x > 0 && a.x < 720 && a.y > 0 && a.y < 1280);
+  let T = 1000;
+  const pan = (P, st, w, x0, x1, cy = 2.7) => { for (let k = 0; k <= 60; k++) C.shelfSee(P, look(w, x0 + (x1 - x0) * k / 60, cy), st, T += 33) };
+  const aims = (P, w, id, cx) => { const f = look(w, cx, 2.7, -0.1, 60), hit = C.shelfFind(P, f, id), true_ = look({ [id]: w[id] }, cx, 2.7, -0.1, 60)[0];
+    const c = Math.cos(-0.1) * 60, s = Math.sin(-0.1) * 60, dx = w[id][0] - cx, dy = w[id][1] - 2.7; return hit && Math.hypot(hit.x - (360 + dx * c - dy * s), hit.y - (640 + dx * s + dy * c)) < 25 };
+  const P = {}, st = {}; pan(P, st, wall, 0, 11);
+  assert.strictEqual(Object.keys(P).length, 24);
+  assert.ok(aims(P, wall, 24, 0) && aims(P, wall, 1, 11));
+  // a bin is moved to the far end: its new place is learned and its neighbors stay
+  const moved = { ...wall, 1: [13.2, 0] }; pan(P, st, moved, 11, 4);
+  assert.ok(aims(P, moved, 1, 0) && aims(P, moved, 7, 11) && aims(P, moved, 6, 0));
+  // two ends learned apart become one shelf when the middle is seen
+  const P2 = {}, s2 = {}; pan(P2, s2, wall, 0, 0); T += 60000; pan(P2, s2, wall, 11, 11);
+  assert.strictEqual(C.shelfFind(P2, look(wall, 0, 2.7), 24), null);
+  T += 60000; pan(P2, s2, wall, 11, 0);
+  assert.ok(aims(P2, wall, 24, 0) && new Set(Object.values(P2).map(p => p.g)).size === 1);
+  // one misread tag changes nothing
+  const n0 = Object.keys(P).length; C.shelfSee(P, [...look(moved, 4, 2.7), C.shelfTag(500, [[10, 10], [60, 10], [60, 60], [10, 60]])], st, T += 33);
+  assert.strictEqual(Object.keys(P).length, n0);
+  // walking order: along the row, not by number; never-seen bins last
+  assert.deepStrictEqual(C.shelfRoute({ 9: { g: 1, x: 0, y: 0 }, 3: { g: 1, x: 2, y: 0 }, 7: { g: 1, x: 4, y: 0 }, 5: { g: 2, x: 0, y: 0 } }, [3, 5, 7, 9, 40, 12]), [9, 3, 7, 5, 12, 40]);
+  assert.deepStrictEqual(C.shelfRoute({ 9: { g: 1, x: 0, y: 0 }, 3: { g: 1, x: 2, y: 0 }, 7: { g: 1, x: 4, y: 0 } }, [3, 9], 7), [3, 9]);
+  assert.deepStrictEqual(C.cleanPlaces({ 3: { g: 1, x: 2, y: 0, t: 5 }, 900: { g: 1, x: 0, y: 0 }, 4: { g: 'x' } }), { 3: { g: 1, x: 2, y: 0, t: 5 } });
 
   // the data that ships with the app
   const gz = f => JSON.parse(require('zlib').gunzipSync(fs.readFileSync(path.join(__dirname, '..', f))));
@@ -67,6 +103,7 @@ const C = require('../src/core.js');
   const known = new Set(parts.p.map(r => r[0]));
   assert.strictEqual(parts.a['3069b'], '3069');
   assert.ok(Object.keys(parts.a).every(k => !known.has(k)));
+  assert.ok(parts.m.some(g => g.includes('3794b') && g.includes('15573')) && new Set(parts.m.flat()).size === parts.m.flat().length);
   const all = Object.values(common).flat();
   assert.deepStrictEqual(Object.values(common).map(l => l.length), [300, 300, 300]);
   assert.ok(new Set(all).size === 900 && all.every(id => known.has(id)));
