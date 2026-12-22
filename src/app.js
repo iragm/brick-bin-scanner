@@ -337,7 +337,7 @@ const reader = (() => {
 })();
 const vis = new Map();       // tag -> {c: corners, t}
 const shelfSt = {};          // scratch for Core.shelfSee
-const way = { tag: null, pin: null, frame: [], at: 0, lost: 0, key: '' };
+const way = { tag: null, pin: null, frame: [], at: 0, lost: 0, key: '', spots: [], later: new Map() };
 const seenSince = new Map(); // tag -> first seen since the last pick action
 let ver = 0;
 const Cam = {
@@ -371,7 +371,7 @@ const Cam = {
     this.stream.getTracks().forEach(t => t.stop());
     this.stream = null; vid.srcObject = null; this.torch = false;
     try { this.lock?.release() } catch (e) {}
-    vis.clear(); way.frame = []; layout();
+    vis.clear(); way.frame = []; way.spots = []; layout();
   },
   async setTorch(on) {
     const tr = this.stream?.getVideoTracks()[0]; if (!tr) return;
@@ -442,7 +442,7 @@ function layout() {
   const ov = $('#ov'), svg = $('#rings');
   const m = mode();
   if (!(m === 'scan' || m === 'pick' || m === 'assign') || !vid.videoWidth) {
-    for (const el of cards.values()) el.remove(); cards.clear(); svg.innerHTML = ''; $('#way').hidden = true; return;
+    for (const el of cards.values()) el.remove(); cards.clear(); svg.innerHTML = ''; $('#way').hidden = true; way.spots = []; return;
   }
   const W = ov.clientWidth, H = ov.clientHeight, vw = vid.videoWidth, vh = vid.videoHeight;
   const s = Math.max(W / vw, H / vh), ox = (W - vw * s) / 2, oy = (H - vh * s) / 2;
@@ -491,27 +491,28 @@ function wayWants(m) {
 function drawWay(m, on, g) {
   const el = $('#way'), wants = wayWants(m);
   if (way.pin != null && !wants.includes(way.pin)) way.pin = null;
-  if (!wants.length || (way.pin != null ? on.has(way.pin) : wants.some(b => on.has(b)))) { if (way.pin != null && on.has(way.pin)) way.pin = null; el.hidden = true; way.lost = 0; return '' }
   const t = now(), cx = (g.W / 2 - g.ox) / g.s, cy = ((g.top + g.H) / 2 - g.oy) / g.s;
   const frame = t - way.at < 1500 ? way.frame : [];
-  let hits = (way.pin != null ? [way.pin] : wants).map(id => { const h = Core.shelfFind(S.places, frame, id); return h && { id, ...h, far: Math.hypot(h.x - cx, h.y - cy) / Math.max(1, Math.hypot(...h.tag.u)) } }).filter(Boolean);
-  hits.sort((a, b) => a.far - b.far);
+  const found = wants.map(id => { const h = Core.shelfFind(S.places, frame, id); return h && { id, ...h, far: Math.hypot(h.x - cx, h.y - cy) / Math.max(1, Math.hypot(...h.tag.u)) } }).filter(Boolean);
+  // A wanted bin that should be in view but doesn't scan gets a circle where its
+  // tag was last seen. Tapping the circle works like tapping the tag.
+  way.spots = found.filter(h => !on.has(h.id)).map(h => ({ id: h.id, x: g.ox + h.x * g.s, y: g.oy + h.y * g.s, r: Math.max(26, Math.hypot(...h.tag.u) * g.s * .6) }))
+    .filter(p => p.x > 0 && p.x < g.W && p.y > g.top && p.y < g.H);
+  const ring = way.spots.map(p => `<circle cx="${p.x}" cy="${p.y}" r="${p.r}" fill="rgba(14,17,22,.55)" stroke="#F5C518" stroke-width="3" stroke-dasharray="6 7"/><text x="${p.x}" y="${p.y}" fill="#F5C518" font-size="15" font-weight="700" text-anchor="middle" dominant-baseline="central">#${p.id}</text>`).join('');
+  if (way.pin != null && on.has(way.pin)) { way.pin = null; el.hidden = true; return ring }
+  if (!wants.length || way.pin == null && wants.some(b => on.has(b))) { el.hidden = true; return ring }
+  // Looked at for a while without scanning: lead to the other bins first. Its
+  // place is kept; only seeing the tag somewhere else changes that.
+  const target = way.spots.find(p => p.id === way.tag);
+  if (target && t - way.at < 300) { way.lost ||= t; if (t - way.lost > 4000) { way.later.set(way.tag, t + 30000); way.lost = 0; way.pin = null } } else way.lost = 0;
+  const fresh = found.filter(h => !(way.later.get(h.id) > t));
+  const hits = (way.pin != null ? found.filter(h => h.id === way.pin) : fresh.length ? fresh : found).sort((a, b) => a.far - b.far);
   // Stay with the same bin unless another is clearly closer.
   const was = hits.find(h => h.id === way.tag);
-  let hit = was && was.far < hits[0].far * 1.5 ? was : hits[0], ring = '';
+  const hit = was && was.far < hits[0].far * 1.5 ? was : hits[0];
   const from = frame.find(a => S.places[a.id]);
   const tag = hit ? hit.id : way.pin ?? (wants.includes(way.tag) && !from ? way.tag : Core.shelfRoute(S.places, wants, from ? from.id : null)[0]);
   if (tag !== way.tag) { way.tag = tag; way.lost = 0 }
-  if (hit) {
-    // It should be right here but isn't: the bin was moved, so forget its place.
-    const x = g.ox + hit.x * g.s, y = g.oy + hit.y * g.s, size = Math.hypot(...hit.tag.u) * g.s;
-    const here = x > g.W * .15 && x < g.W * .85 && y > g.top + (g.H - g.top) * .12 && y < g.top + (g.H - g.top) * .88;
-    if (here) ring = `<circle cx="${x}" cy="${y}" r="${size * .6}" fill="none" stroke="#F5C518" stroke-width="3" stroke-dasharray="6 7"/>`;
-    if (here && size > 35 && t - way.at < 300) {
-      way.lost ||= t;
-      if (t - way.lost > 2500) { delete S.places[hit.id]; save('places'); way.lost = 0; way.pin = null; toast(`#${hit.id} was here. Show it to the camera once to find it again.`, null, 4000); hit = null; ring = '' }
-    } else way.lost = 0;
-  }
   const b = S.bins[tag], n = m === 'pick' ? wants.length : 0, key = [tag, b && b.name, n, m].join('|');
   if (way.key !== key) { way.key = key; el.innerHTML = `<span id="wayA">${ICON('arrow')}</span><b>#${tag}${b && b.name ? ' ' + E(b.name) : ''}</b>${n > 1 ? `<span class="sm muted">${n} bins left</span>` : ''}` }
   el.hidden = false; el.setAttribute('aria-label', `Next bin ${tag}`);
@@ -519,6 +520,12 @@ function drawWay(m, on, g) {
   if (hit) a.style.transform = `rotate(${Math.atan2(hit.y - cy, hit.x - cx)}rad)`;
   return ring;
 }
+$('#cam').addEventListener('click', e => {
+  if (e.target.closest('button, .oc')) return;
+  const box = $('#cam').getBoundingClientRect(), x = e.clientX - box.left, y = e.clientY - box.top;
+  const p = way.spots.find(p => Math.hypot(p.x - x, p.y - y) <= p.r); if (!p) return;
+  if (mode() === 'pick') binList(p.id); else open({ t: 'bin', tag: p.id });
+});
 $('#way').onclick = () => {
   if (mode() !== 'pick') return open({ t: 'bin', tag: way.tag });
   // Bins left, in walking order from here. Tap one to be led to it.
@@ -830,7 +837,7 @@ function startPick(keys) {
   items.sort((a, b) => (at.get(a.bin) ?? 1e9) - (at.get(b.bin) ?? 1e9));
   S.session = { at: now(), last: now(), active: 0, src: lists.map(l => ({ key: l.key, name: l.name, ref: l.ref ?? null })), items, full, est: 0, choice: {} };
   S.session.est = estimate(items);
-  seenSince.clear(); way.tag = way.pin = null;
+  seenSince.clear(); way.tag = way.pin = null; way.later.clear();
   save('session'); go('pick');
 }
 // Finished picks move to Reports, newest first.

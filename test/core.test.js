@@ -89,6 +89,11 @@ const C = require('../src/core.js');
   assert.strictEqual(C.shelfFind(P2, look(wall, 0, 2.7), 24), null);
   T += 60000; pan(P2, s2, wall, 11, 0);
   assert.ok(aims(P2, wall, 24, 0) && new Set(Object.values(P2).map(p => p.g)).size === 1);
+  // tags that mostly fail to scan: 7 of 10 readings lost, and one tag never read again
+  let seed = 7; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  const P3 = {}, s3 = {}; pan(P3, s3, wall, 0, 11);
+  for (let lap = 0; lap < 6; lap++) for (let k = 0; k <= 60; k++) C.shelfSee(P3, look(wall, lap % 2 ? 11 - k * 11 / 60 : k * 11 / 60, 2.7).filter(a => a.id !== 9 && rnd() < .3), s3, T += 33);
+  assert.ok(Object.keys(wall).every(id => aims(P3, wall, +id, 0) || +id === 1) && aims(P3, wall, 1, 11) && aims(P3, wall, 9, 11));
   // one misread tag changes nothing
   const n0 = Object.keys(P).length; C.shelfSee(P, [...look(moved, 4, 2.7), C.shelfTag(500, [[10, 10], [60, 10], [60, 60], [10, 60]])], st, T += 33);
   assert.strictEqual(Object.keys(P).length, n0);
