@@ -41,6 +41,37 @@ const C = require('../src/core.js');
   assert.strictEqual(w[1].filled, 1);
   assert.deepStrictEqual(C.parseWanted(C.wantedXml(w)), w);
 
+  // what the list already has, price limits and remarks survive the round trip
+  const w2 = C.mergeItems(C.cleanItems(C.parseWanted('<INVENTORY><ITEM><ITEMTYPE>P</ITEMTYPE><ITEMID>3001</ITEMID><COLOR>5</COLOR><MAXPRICE>0.25</MAXPRICE><MINQTY>4</MINQTY><QTYFILLED>3</QTYFILLED><CONDITION>U</CONDITION><REMARKS>roof &amp; &#x41;</REMARKS></ITEM><ITEM><ITEMTYPE>P</ITEMTYPE><ITEMID>3002</ITEMID><MAXPRICE>-1.0000</MAXPRICE><MINQTY>1</MINQTY><CONDITION>X</CONDITION></ITEM></INVENTORY>')));
+  assert.deepStrictEqual(w2, [{ type: 'P', id: '3001', color: 5, qty: 4, cond: 'U', filled: 3, max: 0.25, rem: 'roof & A' }, { type: 'P', id: '3002', color: 0, qty: 1 }]);
+  assert.deepStrictEqual(w2.map(C.wanted), [1, 1]);
+  assert.strictEqual(C.wantedXml([w2[0]]), '<INVENTORY>\n<ITEM><ITEMTYPE>P</ITEMTYPE><ITEMID>3001</ITEMID><COLOR>5</COLOR><MAXPRICE>0.25</MAXPRICE><MINQTY>4</MINQTY><QTYFILLED>3</QTYFILLED><CONDITION>U</CONDITION><REMARKS>roof &amp; A</REMARKS><NOTIFY>N</NOTIFY></ITEM>\n</INVENTORY>\n');
+
+  // Pick a Brick upload: LEGO element numbers, 200 a file, the rest reported
+  const el = { 3001: [5, 300121, 11, 300126] };
+  const pab = C.pabCsv([{ type: 'P', id: '3001', color: 5, qty: 2, cond: 'N' }, { type: 'P', id: '3001', color: 5, qty: 3 }, { type: 'P', id: '3001', color: 0, qty: 1 }, { type: 'M', id: '3001', color: 5, qty: 1 }], el);
+  assert.deepStrictEqual(pab.files, ['elementId,quantity\n300121,5\n']);
+  assert.strictEqual(pab.left.length, 2);
+  const many = {}; for (let i = 0; i < 401; i++) many['x' + i] = [1, 1000 + i];
+  assert.deepStrictEqual(C.pabCsv(Object.keys(many).map(id => ({ type: 'P', id, color: 1, qty: 1 })), many).files.map(t => t.trim().split('\n').length - 1), [200, 200, 1]);
+
+  // names on cards
+  assert.strictEqual(C.shortName('Tile 1 x 2 with Groove'), 'Tile 1x2');
+  assert.strictEqual(C.shortName('Technic Axle 3'), 'Axle 3');
+  assert.strictEqual(C.shortName('Technic Brick 1 x 2 [1 Pin Hole]'), 'Technic Brick 1x2');
+  assert.ok(C.lookalike('Tile 1 x 2') && C.lookalike('Technic, Axle  3L') && !C.lookalike('Technic Axle Pin') && !C.lookalike('Brick 2 x 4'));
+
+  // the data that ships with the app
+  const gz = f => JSON.parse(require('zlib').gunzipSync(fs.readFileSync(path.join(__dirname, '..', f))));
+  const parts = gz('parts.json.gz'), els = gz('elements.json.gz'), common = JSON.parse(fs.readFileSync(path.join(__dirname, '../common.json')));
+  const known = new Set(parts.p.map(r => r[0]));
+  assert.strictEqual(parts.a['3069b'], '3069');
+  assert.ok(Object.keys(parts.a).every(k => !known.has(k)));
+  const all = Object.values(common).flat();
+  assert.deepStrictEqual(Object.values(common).map(l => l.length), [300, 300, 300]);
+  assert.ok(new Set(all).size === 900 && all.every(id => known.has(id)));
+  assert.ok(els['3001'].includes(300121));
+
   // catalog files
   const tsv = 'Category ID\tCategory Name\tNumber\tName\tWeight (in Grams)\n5\tBrick\t3001\tBrick 2 x 4\t2.32\n';
   assert.deepStrictEqual(C.parseCatalog(tsv), { kind: 'parts', rows: [['P', '3001', 'Brick 2 x 4']] });
@@ -55,6 +86,8 @@ const C = require('../src/core.js');
   const ld = ['0 FILE main.ldr', '1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat', '1 15 0 0 0 1 0 0 0 1 0 0 0 1 sub.ldr',
     '1 15 0 0 0 1 0 0 0 1 0 0 0 1 sub.ldr', '0 FILE sub.ldr', '1 16 0 0 0 1 0 0 0 1 0 0 0 1 3023.dat',
     '1 9999 0 0 0 1 0 0 0 1 0 0 0 1 3024.dat'].join('\n');
+  // a custom part inside the file counts as one part
+  assert.deepStrictEqual(C.parseLdraw('0 FILE m.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 my.dat\n0 FILE my.dat\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 stud.dat').items.map(i => i.id), ['my']);
   const r = C.parseLdraw(ld);
   const find = (id) => r.items.find(i => i.id === id);
   assert.deepStrictEqual([find('3001').color, find('3001').qty], [5, 1]);

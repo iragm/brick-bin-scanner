@@ -32,9 +32,36 @@ const COLORS = [
   [297,115,'Pearl Gold','AA7F2E'],[308,120,'Dark Brown','352100'],[84,150,'Medium Nougat','AA7D55'],[323,152,'Light Aqua','ADC3C0'],
   [321,153,'Dark Azure','078BC9'],[31,154,'Lavender','E1D5ED'],[330,155,'Olive Green','9B9A5A'],[322,156,'Medium Azure','36AEBF'],
   [30,157,'Medium Lavender','AC78BA'],[326,158,'Yellowish Green','DFEEA5'],[353,220,'Coral','FF698F'],[128,225,'Dark Nougat','AD6140'],
+  [402,167,'Reddish Orange','CA4C0B'],[368,236,'Neon Yellow','EBD800'],[371,241,'Medium Tan','CCA373'],
+  [362,223,'Satin Trans-Light Blue','68BCC5'],[41,74,'Trans-Medium Blue','CFE2F7'],[370,240,'Medium Brown','755945'],
+  [10375,251,'Trans-Black (2023)','635F52'],[431,174,'Blue Violet','A3A9FF'],[360,228,'Satin White','FCFCFC'],
+  [329,159,'Glow in Dark White','D9D9D9'],[79,60,'Milky White','FFFFFF'],[21,46,'Glow In Dark Opaque','D4D5C9'],
+  [365,230,'Satin Trans-Purple','8320B7'],[86,91,'Light Brown','7C503A'],[284,234,'Trans-Medium Purple','8D73B3'],
+  [132,111,'Speckle Black-Silver','05131D'],[364,224,'Satin Trans-Dark Pink','CE1D9B'],[231,164,'Trans Light Orange','FCB76D'],
+  [77,56,'Rose Pink','FECCCF'],[137,78,'Pearl Sand Blue','7988A1'],[39,113,'Trans-Aqua','C1DFF0'],
+  [430,175,'Warm Pink','F6B7BF'],[129,102,'Glitter Trans-Purple','A5A5CB'],[189,235,'Reddish Gold','AC8247'],
+  [422,169,'Sienna','915C3C'],[54,121,'Trans-Neon Yellow','DAB000'],[10366,232,'Satin Trans-Dark Blue','0020A0'],
+  [114,100,'Glitter Trans-Dark Pink','DF6695'],[227,226,'Trans-Light Bright Green','C9E788'],
+  [346,249,'Reddish Copper','B46A00'],[302,162,'Glitter Trans-Light Blue','68BCC5'],[134,84,'Copper','AE7A59'],
+  [294,118,'Glow In Dark Trans','BDC6AD'],[117,101,'Glitter Trans-Clear','FFFFFF'],[44,114,'Trans-Light Purple','96709F'],
+  [150,119,'Pearl Very Light Gray','ABADAC'],[367,233,'Satin Trans-Bright Green','84B68D'],
+  [218,227,'Clikits Lavender','8E5597'],[373,54,'Sand Purple','845E84'],[423,168,'Umber','5E3F33'],
+  [83,244,'Pearl Black','0A1327'],[225,172,'Warm Yellowish Orange','FFCB78'],[220,246,'Light Lilac','9195CA'],
+  [300,250,'Metallic Copper','764D3B'],[187,255,'Pearl Brown','57392C'],[60,57,'Chrome Antique Brass','645A4C'],
+  [61,52,'Chrome Blue','6C96BF'],[363,229,'Satin Trans-Black','583927'],[285,221,'Trans-Light Green','94E5AB'],
+  [185,254,'Pearl Blue','0059A3'],[376,170,'Satin Trans-Yellow','F5CD2F'],[186,253,'Pearl Green','008E3C'],
+  [510,248,'Fabuland Lime','78FC78'],[null,166,'Neon Green','D2FC43'],[424,173,'Ochre Yellow','DD9E47'],
+  [81,70,'Metallic Green','899B5F'],[184,252,'Pearl Red','D60026'],[219,245,'Lilac','9391E4'],[123,231,'Dark Salmon','EE5434'],
+  [63,82,'Chrome Pink','AA4D8E'],[64,122,'Chrome Black','1B2A34'],[76,117,'Speckle DBGray-Silver','6C6E68'],
+  [339,163,'Glitter Trans-Neon Green','C0F500'],[75,116,'Speckle Black-Copper','05131D'],[180,161,'Dark Yellow','DD982E'],
+  [null,247,'Little Robots Blue','009ECE'],[null,238,'Bionicle Gold','AB673A'],[null,239,'Bionicle Silver','737271'],
+  [133,151,'Speckle Black-Gold','05131D'],[null,165,'Neon Orange','EC4612'],[509,160,'Fabuland Orange','EF9121'],
+  [10015,171,'Lemon','FFF230'],[62,64,'Chrome Green','3CB371'],[176,237,'Bionicle Copper','945148'],
+  [null,242,'Dark Olive Green','5D5C36'],[341,222,'Glitter Trans-Orange','F08F1C'],
 ];
-const LDRAW_TO_BL = new Map(COLORS.map(c => [c[0], c[1]]));
-const BL_TO_LDRAW = new Map(COLORS.map(c => [c[1], c[0]]));
+// 256 (rubber black) and 87 (metallic dark gray) are second LDraw codes for a color.
+const LDRAW_TO_BL = new Map([...COLORS.filter(c => c[0] != null).map(c => [c[0], c[1]]), [256, 11], [87, 77]]);
+const BL_TO_LDRAW = new Map(COLORS.filter(c => c[0] != null).map(c => [c[1], c[0]]));
 const BUILTIN_COLORS = new Map(COLORS.map(c => [c[1], { n: c[2], h: c[3] }]));
 
 // ---------- search ----------
@@ -87,6 +114,13 @@ function search(index, query, limit = 30, keep = null) {
   return hits.slice(0, limit).map(h => h[1]);
 }
 
+// ---------- names ----------
+// Short enough for a tag card or a toast: "Tile 1 x 2 with Groove" -> "Tile 1x2".
+const shortName = n => String(n || '').replace(/\s*\[[^\]]*\]/g, '').replace(/^Technic,?\s+(?!Brick|Plate|\s|$)/i, '').replace(/^Equipment\s+(?=\S)/, '')
+  .replace(/(\d)\s*x\s*(?=\d)/gi, '$1x').replace(/ with (Bottom )?Groove\b/i, '').replace(/\s+/g, ' ').trim();
+// Tiles and Technic axles look alike in a picture: their name shows under it when picking.
+const lookalike = n => /^(tile\b|technic,?\s+axle\s+\d)/i.test(n || '');
+
 // ---------- tables ----------
 function csvRows(text) {
   const sep = text.split('\n', 1)[0].includes('\t') ? '\t' : ',';
@@ -107,8 +141,9 @@ function csvRows(text) {
   row.push(f); if (row.some(x => x !== '')) rows.push(row);
   return rows;
 }
+const cp = n => n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : '';
 const ent = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'")
-  .replace(/&#(\d+);/g, (m, n) => String.fromCharCode(n)).replace(/&amp;/g, '&');
+  .replace(/&#(\d+);/g, (m, n) => cp(+n)).replace(/&#x([0-9a-f]+);/gi, (m, n) => cp(parseInt(n, 16))).replace(/&amp;/g, '&');
 const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 function xmlItems(text, wrap = 'ITEM') {
   const out = [];
@@ -150,26 +185,51 @@ function parseWanted(text) {
     qty: Math.max(1, +(o.MINQTY || o.QTY || 1) || 1),
     filled: +(o.QTYFILLED || 0) || 0,
     ...(/^[NU]$/i.test(o.CONDITION || '') ? { cond: o.CONDITION.toUpperCase() } : {}),
+    ...(+o.MAXPRICE > 0 ? { max: +o.MAXPRICE } : {}),
+    ...(o.REMARKS ? { rem: o.REMARKS } : {}),
   })).filter(i => i.id);
   if (!items.length) throw new Error('No items found');
   return items;
 }
+// Fields and values from BrickLink's own format: https://www.bricklink.com/help.asp?helpID=207
 function wantedXml(items) {
   return '<INVENTORY>\n' + items.map(i =>
     `<ITEM><ITEMTYPE>${esc(i.type)}</ITEMTYPE><ITEMID>${esc(i.id)}</ITEMID>` +
-    (i.color ? `<COLOR>${i.color}</COLOR>` : '') +
-    `<MINQTY>${i.qty}</MINQTY>` + (i.cond ? `<CONDITION>${i.cond}</CONDITION>` : '') + (i.filled != null ? `<QTYFILLED>${i.filled}</QTYFILLED>` : '') +
-    `<NOTIFY>N</NOTIFY></ITEM>`).join('\n') + '\n</INVENTORY>\n';
+    (i.color ? `<COLOR>${i.color}</COLOR>` : '') + (i.max > 0 ? `<MAXPRICE>${i.max}</MAXPRICE>` : '') +
+    `<MINQTY>${i.qty}</MINQTY>` + (i.filled != null ? `<QTYFILLED>${i.filled}</QTYFILLED>` : '') + (i.cond ? `<CONDITION>${i.cond}</CONDITION>` : '') +
+    (i.rem ? `<REMARKS>${esc(i.rem)}</REMARKS>` : '') + `<NOTIFY>N</NOTIFY></ITEM>`).join('\n') + '\n</INVENTORY>\n';
 }
-// Same part and color added together.
+// Same part, color and condition added together.
 function mergeItems(items) {
   const m = new Map();
   for (const i of items) {
     const k = i.type + '|' + i.id + '|' + i.color + '|' + (i.cond || '');
     const o = m.get(k);
-    if (o) o.qty += i.qty; else m.set(k, { ...i });
+    if (!o) { m.set(k, { ...i }); continue }
+    o.qty += i.qty;
+    if (i.filled) o.filled = (o.filled || 0) + i.filled;
+    if (i.rem && i.rem !== o.rem) o.rem = o.rem ? o.rem + '; ' + i.rem : i.rem;
+    if (i.max && !o.max) o.max = i.max;
   }
   return [...m.values()];
+}
+// How many are still wanted: the list's quantity less what it says you have.
+const wanted = i => Math.max(0, i.qty - (i.filled || 0));
+// LEGO's Pick a Brick upload: elementId,quantity, up to 200 different pieces a
+// file. An element is one part in one color, so parts LEGO has no number for
+// are left out and counted.
+const PAB_MAX = 200;
+function pabCsv(items, elements) {
+  const m = new Map(), left = [];
+  for (const i of items) {
+    const row = i.type === 'P' && i.color && elements[i.id];
+    let el = 0;
+    if (row) for (let k = 0; k < row.length; k += 2) if (row[k] === i.color) { el = row[k + 1]; break }
+    if (el) m.set(el, (m.get(el) || 0) + i.qty); else left.push(i);
+  }
+  const rows = [...m], files = [];
+  for (let k = 0; k < rows.length; k += PAB_MAX) files.push('elementId,quantity\n' + rows.slice(k, k + PAB_MAX).map(r => r.join(',')).join('\n') + '\n');
+  return { files, left };
 }
 
 // ---------- Studio .io (zip, password soho0909, LDraw model inside) ----------
@@ -235,7 +295,8 @@ function parseLdraw(text) {
     if (depth > 20) return;
     for (const [c0, ref] of files[name] || []) {
       const c = c0 === 16 ? color : c0;
-      if (files[ref]) { walk(ref, c, depth + 1); continue }
+      // A .dat inside the file is a custom part, not a submodel: its lines are only its shape.
+      if (files[ref] && !/\.dat$/.test(ref)) { walk(ref, c, depth + 1); continue }
       const id = ref.replace(/\.dat$/, '').replace(/^.*[\\/]/, '');
       const bl = LDRAW_TO_BL.get(c);
       if (bl == null) unmapped.add(c);
@@ -341,6 +402,10 @@ function cleanItem(i) {
   const o = { type: ITEM_TYPES.test(t) ? t : 'P', id, color: int(i.color, 0, 99999, 0), qty: int(i.qty, 1, 99999, 1) };
   const c = String(i.cond || '').toUpperCase();
   if (c === 'N' || c === 'U') o.cond = c;
+  const had = int(i.filled, 0, 99999, 0), max = +i.max, rem = typeof i.rem === 'string' ? i.rem.trim().slice(0, 255) : '';
+  if (had) o.filled = had;
+  if (max > 0 && Number.isFinite(max)) o.max = max;
+  if (rem) o.rem = rem;
   return o;
 }
 const cleanItems = items => (Array.isArray(items) ? items : []).map(cleanItem).filter(Boolean);
@@ -391,14 +456,14 @@ function parseRemote(o) {
   }
   return out;
 }
-// POST /results body for source list k of a finished pick.
-function resultsBody(session, k) {
+// POST /results body for source list k of a finished pick. names(item) gives {name, colorName}.
+function resultsBody(session, k, names = () => ({})) {
   const src = session.src[k];
   return {
     v: API_VERSION, ref: src.ref, name: src.name,
     started: new Date(session.at).toISOString(), finished: new Date(session.done || Date.now()).toISOString(),
     items: session.items.filter(it => it.src === k).map(it => ({ type: it.type, id: it.id, color: it.color, qty: it.qty,
-      ...(it.cond ? { cond: it.cond } : {}), status: it.st === 'picked' ? 'picked' : 'missing', bin: it.bin ?? null })),
+      ...(it.cond ? { cond: it.cond } : {}), status: it.st === 'picked' ? 'picked' : 'missing', bin: it.bin ?? null, ...names(it) })),
   };
 }
 // #connect=<url>&token=<token> from a server's setup link.
@@ -412,7 +477,7 @@ function parseConnect(hash) {
 }
 
 return { COLORS, LDRAW_TO_BL, BL_TO_LDRAW, BUILTIN_COLORS, DUPLO, DECOR, nameFlags, tokens, indexPart, search, csvRows, parseCatalog, parseWanted, wantedXml,
-  mergeItems, zipDecrypt, unzip, parseLdraw, parseIo, pack, unpack, labelPdf, parseIds, esc,
+  mergeItems, wanted, pabCsv, PAB_MAX, shortName, lookalike, zipDecrypt, unzip, parseLdraw, parseIo, pack, unpack, labelPdf, parseIds, esc,
   API_VERSION, apiUrl, parseRemote, resultsBody, parseConnect, cleanItem, cleanItems, cleanBins, hex6, safeImg };
 })();
 if (typeof module !== 'undefined') module.exports = Core;

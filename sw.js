@@ -7,7 +7,7 @@ async function trim(c) {
   if (trimming || ++puts % 50) return; trimming = true;
   try { const keys = await c.keys(); if (keys.length > 1200) for (const k of keys.slice(0, keys.length - 1000)) await c.delete(k) } finally { trimming = false }
 }
-self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(C).then(c => c.addAll(['./', 'manifest.webmanifest', 'icon.svg', 'parts.json.gz', 'common-parts.xml']).catch(() => {}))) });
+self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(C).then(c => c.addAll(['./', 'manifest.webmanifest', 'icon.svg', 'parts.json.gz', 'common.json']).catch(() => {}))) });
 self.addEventListener('activate', e => e.waitUntil((async () => {
   // Pictures used to share the app cache: move to the capped one by dropping them.
   const c = await caches.open(C);

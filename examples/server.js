@@ -22,7 +22,7 @@ let LISTS = [
 
 function onResults(r) {
   console.log(`${r.name}: ${r.items.filter(i => i.status === 'picked').length}/${r.items.length} picked`);
-  for (const i of r.items) if (i.status === 'missing') console.log(`  missing ${i.id} color ${i.color} x${i.qty}`);
+  for (const i of r.items) if (i.status === 'missing') console.log(`  missing ${i.name || i.id} ${i.colorName || 'color ' + i.color} x${i.qty}`);
   // Done with it: stop listing it, so it leaves the phone on the next refresh.
   LISTS = LISTS.filter(l => l.ref !== r.ref);
 }

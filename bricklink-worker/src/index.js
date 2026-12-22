@@ -180,6 +180,8 @@ async function results(env, b) {
       qty: Math.max(0, Math.round(+(i && i.qty) || 0)), status: i && i.status === 'picked' ? 'picked' : 'missing', bin: Number.isInteger(i && i.bin) ? i.bin : null,
     };
     if (i && (i.cond === 'N' || i.cond === 'U')) o.cond = i.cond;
+    if (i && i.name) o.name = String(i.name).slice(0, 200);
+    if (i && i.colorName) o.colorName = String(i.colorName).slice(0, 60);
     return o;
   });
   const missing = items.filter(i => i.status === 'missing');
@@ -261,7 +263,7 @@ async function dashboard(req, env, pw, note = '') {
   const cards = recent.map(r => `<div class="card"><b>${esc(r.name)}</b>
     <span class="sm">${r.picked}/${r.lots} lots picked · ${esc(new Date(r.at).toLocaleString('en-US', { timeZone: 'UTC' }))} UTC${r.packed ? ' · marked PACKED' : ''}</span>
     ${r.packedError ? `<span class="bad">Not marked packed: ${esc(r.packedError)}</span>` : ''}
-    ${r.missing.length ? `<span>Missing:</span><ul>${r.missing.slice(0, 50).map(i => `<li><code>${esc(i.id)}</code> color ${i.color} × ${i.qty}</li>`).join('')}</ul>` : ''}
+    ${r.missing.length ? `<span>Missing:</span><ul>${r.missing.slice(0, 50).map(i => `<li>${i.name ? esc(i.name) + ' ' : ''}<code>${esc(i.id)}</code> ${i.colorName ? esc(i.colorName) : i.color ? 'color ' + i.color : ''} × ${i.qty}</li>`).join('')}</ul>` : ''}
     <form method="post" action="./">${hidden}<input type="hidden" name="repick" value="${esc(r.ref)}"><button class="btn sec">Pick again</button></form></div>`).join('');
   return page(`<h1>BrickLink orders</h1>
    ${note ? `<div class="card"><span class="ok">${esc(note)}</span></div>` : ''}
