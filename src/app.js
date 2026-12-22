@@ -436,19 +436,61 @@ function homography(q) {
   if (![a, b, d, e, g, h, x0, y0].every(Number.isFinite)) return 'scale(0)';
   return `matrix3d(${a / BOX},${d / BOX},0,${g / BOX},${b / BOX},${e / BOX},0,${h / BOX},0,0,1,0,${x0},${y0},0,1)`;
 }
+// Firefox on Android cuts letters off when it draws text inside a 3D transform,
+// so a card's words are drawn once, flat, onto a canvas that tilts like a picture.
+// The real text stays in place, unpainted, for layout and screen readers.
+function paintText(el, k) {
+  el.style.transform = 'none';
+  const box = el.getBoundingClientRect(), cv = document.createElement('canvas'), x = cv.getContext('2d', { willReadFrequently: true });
+  if (!x) return;
+  cv.className = 'tx'; cv.width = cv.height = BOX * k;
+  x.scale(k, k); x.translate(-box.left, -box.top);
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), range = document.createRange();
+  for (let n; (n = walk.nextNode());) {
+    if (!n.data.trim()) continue;
+    const p = n.parentElement, cs = getComputedStyle(p), b = p.getBoundingClientRect(), cut = cs.overflowX !== 'visible';
+    // A bin's name covers whatever is under it.
+    if (p.className === 'bnm') x.clearRect(b.left, b.top, b.width, b.height);
+    const lines = [];
+    for (let i = 0; i < n.data.length; i++) {
+      range.setStart(n, i); range.setEnd(n, i + 1);
+      const c = range.getBoundingClientRect(), l = lines[lines.length - 1];
+      if (l && (!c.width || Math.abs(c.top - l.top) < 2)) l.s += n.data[i];
+      else if (c.width) lines.push({ s: n.data[i], left: c.left, top: c.top, h: c.height });
+    }
+    const shown = cut ? lines.filter(l => l.top + l.h / 2 < b.bottom) : lines;
+    x.save();
+    if (cut) { x.beginPath(); x.rect(b.left, b.top, b.width, b.height); x.clip() }
+    x.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`; x.fillStyle = cs.color;
+    shown.forEach((l, i) => {
+      let t = l.s.trimEnd();
+      const max = b.right - parseFloat(cs.paddingRight) - l.left + .5, last = i === shown.length - 1 && shown.length < lines.length;
+      if (cut && (last || x.measureText(t).width > max)) { while (t && x.measureText(t + '…').width > max) t = t.slice(0, -1); t = t.trimEnd() + '…' }
+      const f = x.measureText(t), a = f.fontBoundingBoxAscent, d = f.fontBoundingBoxDescent;
+      x.fillText(t, l.left, l.top + (l.h - a - d) / 2 + a);
+    });
+    x.restore();
+  }
+  // Buttons and color marks sit on top of the text.
+  for (const c of el.querySelectorAll('.x,.z,.s')) { const b = c.getBoundingClientRect(); x.clearRect(b.left, b.top, b.width, b.height) }
+  cv.style.left = -el.clientLeft + 'px'; cv.style.top = -el.clientTop + 'px';
+  el.appendChild(cv);
+}
+// The font can arrive after the first cards are drawn.
+if (document.fonts) document.fonts.addEventListener('loadingdone', () => { ver++; layout() });
 // A tag at the edge of a size keeps its card until it is clearly past it.
 const tierOf = (side, was) => { const t = v => v < 72 ? 0 : v < 150 ? 1 : 2, n = t(side); return was != null && n !== was && (t(side - 5) === was || t(side + 5) === was) ? was : n };
 function layout() {
   const ov = $('#ov'), svg = $('#rings');
   const m = mode();
   if (!(m === 'scan' || m === 'pick' || m === 'assign') || !vid.videoWidth) {
-    for (const el of cards.values()) el.remove(); cards.clear(); svg.innerHTML = ''; $('#way').hidden = true; way.spots = []; return;
+    for (const el of cards.values()) el.remove(); cards.clear(); svg.innerHTML = ''; $('#way').hidden = $('#openList').hidden = true; way.spots = []; return;
   }
   const W = ov.clientWidth, H = ov.clientHeight, vw = vid.videoWidth, vh = vid.videoHeight;
   const s = Math.max(W / vw, H / vh), ox = (W - vw * s) / 2, oy = (H - vh * s) / 2;
   const top = topInset();
   const solo = vis.size === 1;
-  let rings = '';
+  let rings = '', under = null;
   const on = new Set();
   for (const [id, el] of cards) if (!vis.has(id)) { el.remove(); cards.delete(id) }
   for (const [id, v] of vis) try {
@@ -471,10 +513,14 @@ function layout() {
       el.dataset.k = key; el.dataset.tier = tier;
       const c = card(id, m, tier, solo);
       el.hidden = !c;
-      if (c) { el.className = 'oc ' + c.cls; el.innerHTML = c.html; el.dataset.act = c.act || ''; el.setAttribute('aria-label', c.label || '') }
+      if (c) { el.className = 'oc ' + c.cls; el.innerHTML = c.html; el.dataset.act = c.act || ''; el.setAttribute('aria-label', c.label || ''); paintText(el, tier === 2 ? 8 : 4) }
     }
     if (!el.hidden) el.style.transform = homography(q);
+    if (m === 'pick' && solo) { const its = binItems(id); if (its.length > 1 && its.some(([it]) => it.st === 'open')) under = { id, x: cx, y: Math.max(...q.map(p => p[1])) } }
   } catch (e) { console.error(e) }
+  // One bin in view with several parts: a button under its tag, clear of the toast.
+  const ol = $('#openList'); ol.hidden = !under;
+  if (under) { ol.dataset.tag = under.id; ol.style.left = Math.min(W - 70, Math.max(70, under.x)) + 'px'; ol.style.top = Math.min(H - 124, under.y + 12) + 'px' }
   rings += drawWay(m, on, { W, H, s, ox, oy, top });
   svg.innerHTML = rings;
 }
@@ -526,6 +572,7 @@ $('#cam').addEventListener('click', e => {
   const p = way.spots.find(p => Math.hypot(p.x - x, p.y - y) <= p.r); if (!p) return;
   if (mode() === 'pick') binList(p.id); else open({ t: 'bin', tag: p.id });
 });
+$('#openList').onclick = e => binList(+e.currentTarget.dataset.tag);
 $('#way').onclick = () => {
   if (mode() !== 'pick') return open({ t: 'bin', tag: way.tag });
   // Bins left, in walking order from here. Tap one to be led to it.
@@ -854,26 +901,27 @@ function timing(it) {
   for (const id of [...seenSince.keys()]) if (!vis.has(id)) seenSince.delete(id);
   return dur;
 }
-function pickItem(i) {
+// quiet: the bin list shows its own undo instead of the toast.
+function pickItem(i, quiet) {
   const s = S.session, it = s.items[i]; if (!it || it.st !== 'open') return;
   const before = snap('session', 'stats');
   const dur = timing(it);
   it.st = 'picked'; it.dur = dur; it.t = now();
   if (it.bin != null) { const st = S.stats[it.bin] || (S.stats[it.bin] = { n: 0, ms: 0, picks: 0 }); st.n++; st.ms += dur; st.picks++ }
   save('session', 'stats'); buzz(); ver++; layout(); drawPickBar(); badge();
-  toast(`${nm(it.type, it.id)} · ${cname(it.color)} ×${it.qty}`, () => restore(before));
+  if (!quiet) toast(`${nm(it.type, it.id)} · ${cname(it.color)} ×${it.qty}`, () => restore(before));
 }
-function missItem(i) {
+function missItem(i, quiet) {
   const s = S.session, it = s.items[i]; if (!it || it.st !== 'open') return;
   const before = snap('session');
   timing(it);
   it.st = 'missing'; it.t = now();
   save('session'); buzz(); ver++; layout(); drawPickBar(); badge();
-  toast(`${nm(it.type, it.id)} missing`, () => restore(before), 6000, it.qty > 1 ? { label: 'Found some', fn: () => foundSome(i, before) } : null);
+  if (!quiet) toast(`${nm(it.type, it.id)} missing`, () => restore(before), 6000, it.qty > 1 ? { label: 'Found some', fn: () => foundSome(i, before) } : null);
 }
 // Fewer than wanted: it.got is how many were found, and only the rest is missing.
 const lack = it => it.qty - (it.st === 'picked' ? it.qty : it.got || 0);
-async function foundSome(i, before) {
+async function foundSome(i, before, quiet) {
   const s = S.session, n = await askNumber(`Found how many of ${s.items[i].qty}?`, s.items[i].qty);
   const it = s.items[i];
   if (n == null || S.session !== s || it.st !== 'missing') return;
@@ -881,7 +929,7 @@ async function foundSome(i, before) {
   if (n >= it.qty) it.st = 'picked'; else if (n) it.got = n;
   undoKeys = ['session', 'stats'];
   save('session'); ver++; if (S.ui.page) drawPage(); else { layout(); drawPickBar() } badge();
-  toast(`${nm(it.type, it.id)} · ${n} of ${it.qty} found`, () => restore(before));
+  if (!quiet) toast(`${nm(it.type, it.id)} · ${n} of ${it.qty} found`, () => restore(before));
 }
 // Undo a pick after its toast is gone.
 function reopenItem(i) {
@@ -932,18 +980,41 @@ async function finish() {
   S.ui.sel = S.ui.sel.filter(k => !keys.has(k));
   save('session', 'ui'); queueResults(s); open({ t: 'report' });
 }
+// The list stays open while picking. A row just picked shows Undo with a
+// countdown, then goes gray; rows keep their place until the list is reopened.
 function binList(tag) {
+  const s = S.session, b = S.bins[tag], fresh = new Map(); // item -> timer of its countdown
   const its = binItems(tag).sort((a, b) => (a[0].st !== 'open') - (b[0].st !== 'open'));
-  const b = S.bins[tag];
-  const sh = sheet(`<div class="hd"><h1>#${tag}${b && b.name ? ' ' + E(b.name) : ''}</h1></div><div class="list">${its.map(([it, i]) => {
-    const open = it.st === 'open';
-    return `<div class="mrow"><button data-act="${open ? 'pick' : 'reopen'}" data-i="${i}" style="flex:1;display:flex;align-items:center;gap:10px;text-align:left;min-height:44px${open ? '' : ';opacity:.55'}"><span class="th">${img(it.type, it.id, it.color)}</span>
-     <span class="grow"><b>${E(nm(it.type, it.id))}</b><span class="sm muted" style="display:flex;align-items:center;gap:6px"><span class="dot" style="background:${chex(it.color)}"></span>${E(cname(it.color))} ${E(qtyTxt(it))}</span></span>
-     ${open ? '' : `<span class="sm" style="font-weight:700">${it.st === 'picked' ? 'Picked' : it.got ? `${it.got} of ${it.qty}` : 'Missing'} · undo</span>`}</button>${sizeBtn(it.type, it.id)}${open ? `<button class="ib" data-act="miss" data-i="${i}" aria-label="Not available">${ICON('x')}</button>` : ''}</div>` }).join('')}</div>`);
-  sh.onclick = e => {
+  const row = i => {
+    const it = s.items[i], open = it.st === 'open', hot = !open && fresh.has(i), n = E(nm(it.type, it.id));
+    const st = it.st === 'picked' ? 'Picked' : it.got ? `${it.got} of ${it.qty}` : 'Missing';
+    const main = `<span class="th">${img(it.type, it.id, it.color)}</span>
+     <span class="grow"><b>${n}</b><span class="sm muted" style="display:flex;align-items:center;gap:6px"><span class="dot" style="background:${chex(it.color)}"></span>${E(cname(it.color))} ${E(qtyTxt(it))}</span></span>`;
+    const css = 'flex:1;display:flex;align-items:center;gap:10px;text-align:left;min-height:44px';
+    if (hot) return `<div style="${css}">${main}</div>${it.st === 'missing' && !it.got && it.qty > 1 ? `<button class="ubtn" data-act="found" data-i="${i}">Found some</button>` : ''}<button class="ubtn" data-act="reopen" data-i="${i}" aria-label="Undo ${n}">Undo</button><i class="cd"></i>`;
+    return `<button data-act="${open ? 'pick' : 'reopen'}" data-i="${i}" style="${css}${open ? '' : ';opacity:.55'}">${main}
+     ${open ? '' : `<span class="sm" style="font-weight:700">${st} · undo</span>`}</button>${sizeBtn(it.type, it.id)}${open ? `<button class="ib" data-act="miss" data-i="${i}" aria-label="Not available">${ICON('x')}</button>` : ''}`;
+  };
+  const sh = sheet(`<div class="hd"><h1>#${tag}${b && b.name ? ' ' + E(b.name) : ''}</h1><button class="btn ghost" id="blDone" style="height:44px">Done</button></div><div class="list">${its.map(([, i]) => `<div class="mrow" data-row="${i}">${row(i)}</div>`).join('')}</div>`,
+    () => { for (const t of fresh.values()) clearTimeout(t); fresh.clear() });
+  const list = sh.querySelector('.list');
+  const redraw = i => {
+    const el = list.querySelector(`[data-row="${i}"]`); if (!el || !list.isConnected) return;
+    if (s.items[i].st === 'open' && s.items[i].bin !== tag) return el.remove(); // its part was moved meanwhile
+    el.innerHTML = row(i);
+    const cd = el.querySelector('.cd'); if (cd) cd.animate([{ width: '100%' }, { width: '0%' }], { duration: 6000, easing: 'linear' });
+  };
+  const cool = i => { clearTimeout(fresh.get(i)); fresh.delete(i) };
+  const heat = i => { cool(i); fresh.set(i, setTimeout(() => { cool(i); redraw(i) }, 6000)); redraw(i) };
+  $('#blDone').onclick = closeSheet;
+  list.onclick = async e => {
     const b = e.target.closest('[data-act]'); if (!b) return;
-    closeSheet();
-    ({ pick: pickItem, miss: missItem, reopen: reopenItem })[b.dataset.act](+b.dataset.i);
+    if (S.session !== s) return closeSheet();
+    const i = +b.dataset.i, a = b.dataset.act;
+    if (a === 'reopen') { cool(i); reopenItem(i); return redraw(i) }
+    if (a === 'found') { cool(i); await foundSome(i, null, true); if (S.session !== s || !list.isConnected || $('#sheet').hidden) return; return heat(i) }
+    if (a === 'pick') pickItem(i, true); else missItem(i, true);
+    heat(i);
   };
 }
 

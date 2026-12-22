@@ -68,6 +68,8 @@ input[type=checkbox],input[type=radio]{width:20px;height:20px;accent-color:var(-
 .oc .cw{position:relative;display:grid;min-width:0;min-height:0}
 .oc .z{position:absolute;left:1px;top:1px;width:22px;height:22px;border-radius:5px;background:rgba(14,17,22,.9);color:var(--soft);display:flex;align-items:center;justify-content:center;z-index:1}
 .oc .z svg{width:14px;height:14px}
+.oc{-webkit-text-fill-color:transparent}.oc .tx{position:absolute;width:100px;height:100px;pointer-events:none}
+#openList{position:absolute;transform:translateX(-50%);z-index:3;height:44px;border:2px solid var(--acc);background:rgba(14,17,22,.94)}
 .oc.lit{background:var(--acc)}
 #way{position:absolute;left:50%;transform:translateX(-50%);bottom:76px;z-index:4;height:52px;max-width:calc(100% - 24px);padding:0 18px 0 12px;border-radius:26px;background:rgba(14,17,22,.94);border:2px solid var(--acc);display:flex;align-items:center;gap:10px;white-space:nowrap}
 #way b{overflow:hidden;text-overflow:ellipsis;font-size:16px}#way .sm{flex:none}
@@ -121,7 +123,8 @@ body.nofull #toast{bottom:12px}
 .big{font-size:24px;font-weight:700}
 .tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .tile{border-radius:12px;background:var(--s1);border:1px solid var(--line);padding:12px;display:flex;flex-direction:column;gap:4px}
-.mrow{min-height:56px;border-radius:12px;background:var(--s1);border:1px solid var(--line);display:flex;align-items:center;gap:8px;padding:6px 6px 6px 10px}
+.mrow{position:relative;overflow:hidden;min-height:56px;border-radius:12px;background:var(--s1);border:1px solid var(--line);display:flex;align-items:center;gap:8px;padding:6px 6px 6px 10px}
+.ubtn{height:44px;padding:0 10px;flex:none;color:var(--acc);font-weight:700}.cd{position:absolute;left:0;bottom:0;height:3px;width:100%;background:var(--acc)}
 .opt{height:44px;width:76px;flex:none;border-radius:10px;border:1px solid var(--line2);display:flex;align-items:center;gap:6px;padding:0 8px;font-size:13px;font-weight:600;cursor:pointer}
 .opt.on{border:1.5px solid var(--acc)}
 .seg{display:flex;gap:6px}
@@ -167,6 +170,7 @@ code{background:var(--s2);padding:1px 5px;border-radius:4px;font-size:13px}
  <svg id="rings"></svg>
  <div id="ov"></div>
  <button id="way" hidden></button>
+  <button id="openList" class="btn" hidden>Open list</button>
  <div id="camMsg" hidden><svg class="ico" style="width:40px;height:40px"><use href="#i-cam"/></svg><span id="camErr"></span><button class="btn sec" id="camGo">Start camera</button></div>
 </section>
 <header class="top" id="scanBar" hidden><div class="l1"><input id="q" type="search" placeholder="Find part or bin" aria-label="Find part or bin" autocomplete="off"><button class="ib" id="torch" aria-label="Torch" hidden><svg class="ico"><use href="#i-torch"/></svg></button></div><div id="hand" hidden></div><div id="intro" class="stack" style="gap:8px" hidden></div></header>
