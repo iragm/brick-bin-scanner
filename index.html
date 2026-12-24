@@ -851,7 +851,7 @@ const DB = {
   },
 };
 const KEYS = ['cfg', 'bins', 'lists', 'session', 'stats', 'exc', 'history', 'ui', 'catParts', 'catColors', 'outbox', 'sentRefs', 'places'];
-const DEF = () => ({ cfg: { nextTag: 27, labelMm: 40, count: 1, paper: 'letter', endpoint: '', token: '', duplo: false, decor: false, skipped: [], introOff: false, backupAt: 0, mapAt: 0, nagAt: 0, pxmm: 0 }, bins: {}, lists: [], session: null, stats: {},
+const DEF = () => ({ cfg: { nextTag: 27, labelMm: 40, count: 1, paper: 'letter', endpoint: '', token: '', duplo: false, decor: false, skipped: [], introOff: false, backupAt: 0, mapAt: 0, nagAt: 0, dpmm: 0 }, bins: {}, lists: [], session: null, stats: {},
   exc: [], history: [], ui: { tab: 'scan', page: null, assign: null, sel: [], fresh: [], hand: [] }, catParts: null, catColors: null, outbox: [], sentRefs: {}, places: {} });
 let S = DEF();
 const dirty = new Set();
@@ -1445,21 +1445,36 @@ document.addEventListener('click', e => {
 }, true);
 // The part's length at real size, to hold a piece against. A page can't know how
 // big a screen's pixels are, so the first time a 2 x 4 brick sets the scale.
-function sizeSheet(t, id, fit = !S.cfg.pxmm) {
+// It is kept in device pixels, and zoom is taken back out, so neither pinching
+// nor the browser's own zoom changes the size of what is drawn.
+const pinched = () => window.visualViewport && visualViewport.scale || 1;
+const density = () => window.devicePixelRatio || 1;
+let sizeDraw = null;
+const sizeZoom = () => { if (sizeDraw && !$('#sheet').hidden && $('#szB')) sizeDraw() };
+addEventListener('resize', sizeZoom);
+if (window.visualViewport) visualViewport.addEventListener('resize', sizeZoom);
+function sizeSheet(t, id, fit = !S.cfg.dpmm) {
   const [w, l] = sizeOf(t, id), STUD = 8;
   if (fit) {
-    const px0 = S.cfg.pxmm || 6.3;
-    const sh = sheet(`<div class="hd"><h1>Lay a 2×4 brick here</h1></div><div id="szB" style="align-self:center;border-radius:4px;background:var(--acc)"></div>
-     <input type="range" id="szR" min="3" max="10" step="0.02" value="${px0}" aria-label="Size" style="padding:0"><span class="sm muted">Slide until the box is the size of the brick</span><button class="btn pri" id="szOk">Done</button>`);
-    const show = () => { const v = +$('#szR').value; $('#szB').style.width = v * 31.8 + 'px'; $('#szB').style.height = v * 15.8 + 'px' };
-    $('#szR').oninput = show; show();
-    $('#szOk').onclick = () => { S.cfg.pxmm = +$('#szR').value; save('cfg'); sizeSheet(t, id, false) };
-    return sh;
+    let v = S.cfg.dpmm || 6.3 * density();
+    const at = density(), r = v / at;
+    sheet(`<div class="hd"><h1>Set screen size with a 2×4 brick</h1></div><div id="szB" style="align-self:center;border-radius:4px;background:var(--acc)"></div>
+     <input type="range" id="szR" min="${Math.min(3, r / 2)}" max="${Math.max(10, r * 1.5)}" step="any" value="${r}" aria-label="Size" style="padding:0"><span class="sm muted">Lay the brick on the box, then slide until they match</span><button class="btn pri" id="szOk">Done</button>`);
+    sizeDraw = () => { const k = v / density(), b = $('#szB').style; b.width = k * 31.8 + 'px'; b.height = k * 15.8 + 'px'; b.transform = `scale(${1 / pinched()})` };
+    $('#szR').oninput = () => { v = +$('#szR').value * at; sizeDraw() }; sizeDraw();
+    $('#szOk').onclick = () => { S.cfg.dpmm = v; save('cfg'); sizeSheet(t, id, false) };
+    return;
   }
-  const k = S.cfg.pxmm * STUD, long = l * k, up = long > innerWidth - 32, fits = !up || long < innerHeight * .85 - 150;
-  const n = Math.floor(l), marks = Array.from({ length: n }, (_, i) => `<i style="${up ? 'top' : 'left'}:${(i + 1) * k}px"><em>${i + 1}</em></i>`).join('');
-  sheet(`<div class="hd"><h1>${E(nm(t, id))}</h1><button class="btn ghost" id="szFit" style="height:36px;padding:0 12px;font-size:13px">Set size</button></div>
-   ${fits ? `<div class="size ${up ? 'up' : ''}" style="${up ? `height:${long}px;width:${Math.min(w * k, innerWidth - 80)}px` : `width:${long}px;height:${Math.min(w * k, innerHeight * .5)}px`}">${marks}</div>` : `<span class="muted">${l} studs, ${Math.round(l * STUD)} mm. Longer than this screen.</span>`}`);
+  sheet(`<div class="hd"><h1>${E(nm(t, id))}</h1><button class="btn ghost" id="szFit" style="height:36px;padding:0 12px;font-size:13px">Set size</button></div><div id="szB" style="transform-origin:0 0"></div>`);
+  const n = Math.floor(l); let last = '';
+  sizeDraw = () => {
+    const k = S.cfg.dpmm / density() * STUD, long = l * k, up = long > innerWidth - 32, fits = !up || long < innerHeight * .85 - 150;
+    const marks = Array.from({ length: n }, (_, i) => `<i style="${up ? 'top' : 'left'}:${(i + 1) * k}px"><em>${i + 1}</em></i>`).join('');
+    const html = fits ? `<div class="size ${up ? 'up' : ''}" style="${up ? `height:${long}px;width:${Math.min(w * k, innerWidth - 80)}px` : `width:${long}px;height:${Math.min(w * k, innerHeight * .5)}px`}">${marks}</div>` : `<span class="muted">${l} studs, ${Math.round(l * STUD)} mm. Longer than this screen.</span>`;
+    if (html !== last) $('#szB').innerHTML = last = html;
+    $('#szB').style.transform = fits ? `scale(${1 / pinched()})` : '';
+  };
+  sizeDraw();
   $('#szFit').onclick = () => sizeSheet(t, id, true);
 }
 
@@ -2312,7 +2327,7 @@ async function restoreAll(file) {
   const d = cleanData(o.data), nb = Object.keys(d.bins).length;
   if (!await confirmBox(`Replace everything with ${nb} bins from backup?`, 'Replace')) return;
   // The server connection is only changed if you say so; backups have no token.
-  const pxmm = S.cfg.pxmm; // this screen's size, not the backup's
+  const dpmm = S.cfg.dpmm; // this screen's size, not the backup's
   const keepServer = { endpoint: S.cfg.endpoint, token: S.cfg.token, outbox: S.outbox };
   let useBackupServer = false;
   if (d.cfg.endpoint && d.cfg.endpoint !== keepServer.endpoint) {
@@ -2320,7 +2335,7 @@ async function restoreAll(file) {
   }
   for (const k of KEYS) { S[k] = d[k]; dirty.add(k) }
   if (useBackupServer) S.cfg.token = d.cfg.token || ''; else { S.cfg.endpoint = keepServer.endpoint; S.cfg.token = keepServer.token }
-  S.outbox = keepServer.outbox; S.sentRefs = {}; S.cfg.pxmm = pxmm; way.tag = way.pin = null; shelfSt.g = null;
+  S.outbox = keepServer.outbox; S.sentRefs = {}; S.cfg.dpmm = dpmm; way.tag = way.pin = null; shelfSt.g = null;
   // Server lists without their server could never be refreshed or finished.
   if (!S.cfg.endpoint) S.lists = S.lists.filter(l => l.fmt !== 'server');
   await flush(); loadCatalog(); relook(); remap(); ver++; draw(); toast('Restored');
