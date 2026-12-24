@@ -227,6 +227,31 @@ async def main():
         await shot(g, "size")
         w = await g.locator(".size").bounding_box()
         ok(abs(w["width"] - 2 * 8 * 6.3) < 1 and await js("__app.S.session.items.find(i => i.id === '3069b').st") == "open", "real size shows and picks nothing")
+        cdp = await c.new_cdp_session(g)
+
+        async def drawn(sel):  # in device pixels, as the eye sees it
+            return await js(f"document.querySelector('{sel}').getBoundingClientRect().width * visualViewport.scale * devicePixelRatio")
+
+        async def pinch(k):
+            await cdp.send("Emulation.setPageScaleFactor", {"pageScaleFactor": k})
+            await g.wait_for_timeout(300)
+
+        async def zoom(k):  # the browser's own zoom: fewer, bigger CSS pixels
+            await cdp.send("Emulation.setDeviceMetricsOverride", {"width": round(390 / k), "height": round(844 / k), "deviceScaleFactor": k, "mobile": False})
+            await g.wait_for_timeout(300)
+
+        was = await drawn(".size")
+        await pinch(2)
+        ok(await js("visualViewport.scale") > 1.5 and abs(await drawn(".size") - was) < 1, "real size holds when pinched")
+        await js("document.querySelector('#szFit').click()")
+        box = await drawn("#szB")
+        ok(await js("visualViewport.scale") > 1.5 and abs(box - 31.8 * 6.3) < 1, "the brick box holds when pinched")
+        await js("document.querySelector('#szOk').click()")
+        await pinch(1)
+        ok(await js("visualViewport.scale") == 1 and abs(await drawn(".size") - was) < 1, "a size set while pinched is right after")
+        await zoom(1.5)
+        ok(await js("devicePixelRatio") == 1.5 and abs(await drawn(".size") - was) < 1, "real size holds when the browser is zoomed")
+        await zoom(1)
         await g.locator("#scrim").click(position={"x": 5, "y": 5})
 
         # the bin's list stays open while picking
